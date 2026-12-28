@@ -344,7 +344,7 @@ pub const OURS: [&CStr; 2] = [c"VK_EXT_map_memory_placed", c"VK_KHR_map_memory2"
 pub unsafe extern "system" fn features(gpu: vk::PhysicalDevice, out: *mut vk::PhysicalDeviceFeatures2) {
     let Some(i) = instance::latest() else { return };
     (i.raw.fp_v1_1().get_physical_device_features2)(gpu, out);
-    if textures::needed(&i, gpu) { (*out).features.texture_compression_bc = vk::TRUE; }
+    if textures::needed(&i, gpu) || textures::unsaid(&i, gpu) { (*out).features.texture_compression_bc = vk::TRUE; }
     crate::timing::tell_features((*out).p_next);
     if !instance::places(&i, gpu) { return; }
     if let Some(f) = find_mut::<vk::PhysicalDeviceMapMemoryPlacedFeaturesEXT>((*out).p_next, vk::StructureType::PHYSICAL_DEVICE_MAP_MEMORY_PLACED_FEATURES_EXT) {

@@ -196,6 +196,7 @@
 "Textures": "Textúrák",
 "Best picture": "Legszebb kép",
 "By the processor": "A processzorral",
+"None (by the driver)": "Nincs átalakítás (az illesztőprogram végzi)",
 "Graphics memory": "Grafikus memória",
 "Graphics card games see": "A játékok által látott videokártya",
 "The phone's own chip": "A telefon saját chipje",

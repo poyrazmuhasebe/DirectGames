@@ -1242,6 +1242,31 @@ class CoreTest {
         assertEquals(emptyMap<String, String>(), Mali.environment(Mali.entries) { it.usual })
     }
 
+    /** FristOneRR's driver converts them itself and calls itself neither PanVK nor Mesa's name for it, only its file does. */
+    @Test fun `textures are left only to drivers that convert them`() {
+        fun driver(name: String, file: String): Part {
+            val d = kotlin.io.path.createTempDirectory("driver").toFile()
+            File(d, "meta.json").writeText("""{"name":"$name","libraryName":"$file"}""")
+            File(d, file).writeBytes(ByteArray(64).also { it[0] = 0x7f; it[1] = 'E'.code.toByte(); it[4] = 2; it[18] = 183.toByte() })
+            return Part(PartType.DRIVER, name, d, false, false)
+        }
+        val first = driver("FristOneRR v4.0.1 (Mesa 27.0.0)", "libvulkan_panfrost.so"); val named = driver("PanVK 1", "vulkan.mali.so"); val other = driver("Turnip 26", "libvulkan_freedreno.so")
+        assertEquals(listOf(true, true, false, false), listOf(first, named, other, null).map { Mali.isPanvk(it) })
+        assertTrue(Mali.TILES in Mali.with(first) && Mali.TILES !in Mali.with(other))
+        assertEquals(listOf(true, true, false, false), listOf(first, named, other, null).map { d -> Mali.choices(Mali.TEXTURES, d).any { it.first == "none" } })
+        assertEquals(Mali.MEMORY.choices.toList(), Mali.choices(Mali.MEMORY, null))
+        // All of them, as there are no general settings here.
+        val game = GameEntry("g", "G", "/g.exe", mali = Mali.entries.associateWith { it.usual } + mapOf(Mali.TEXTURES to "none", Mali.MEMORY to "512"))
+        Phone.pretend = Phone("Mali-G68 MC4")
+        try {
+            assertEquals(mapOf("DG_TEXTURES" to "none", "DG_MEMORY" to "512"), Mali.environment(game, first))
+            // The choice waits until such a driver is back.
+            assertEquals(mapOf("DG_MEMORY" to "512"), Mali.environment(game, null))
+            assertEquals(2 to 1, Mali.changed(game, first) to Mali.changed(game, null))
+        } finally { Phone.pretend = null }
+        assertTrue(words("en").keys.containsAll(Mali.TEXTURES.choices.map { it.second }))
+    }
+
     @Test fun `a game can be told of another graphics card`() {
         val c = GraphicsCard.of("10de:2484")!!
         assertEquals("NVIDIA GeForce RTX 3070", c.name)

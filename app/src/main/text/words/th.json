@@ -196,6 +196,7 @@
 "Textures": "พื้นผิว",
 "Best picture": "ภาพดีที่สุด",
 "By the processor": "ใช้ CPU ประมวลผล",
+"None (by the driver)": "ไม่แปลง (ให้ไดรเวอร์จัดการ)",
 "Graphics memory": "หน่วยความจำกราฟิก",
 "Graphics card games see": "การ์ดจอที่เกมมองเห็น",
 "The phone's own chip": "ชิปของโทรศัพท์เอง",

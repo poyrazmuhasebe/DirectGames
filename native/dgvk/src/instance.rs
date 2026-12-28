@@ -240,7 +240,7 @@ pub unsafe extern "system" fn create_device(gpu: vk::PhysicalDevice, info: *cons
     }
     let unpack = textures::needed(&instance, gpu);
     let mut features = vk::PhysicalDeviceFeatures::default();
-    if unpack { textures::take_feature(&mut copy, &mut features); }
+    if unpack || textures::unsaid(&instance, gpu) { textures::take_feature(&mut copy, &mut features); }
     let pointers: Vec<*const c_char> = list.iter().map(|n| n.as_ptr()).collect();
     copy.pp_enabled_extension_names = pointers.as_ptr();
     copy.enabled_extension_count = pointers.len() as u32;

@@ -196,6 +196,7 @@
 "Textures": "텍스처",
 "Best picture": "최고 화질",
 "By the processor": "프로세서로 처리",
+"None (by the driver)": "변환 안 함(드라이버로 처리)",
 "Graphics memory": "그래픽 메모리",
 "Graphics card games see": "게임에 표시할 그래픽 카드",
 "The phone's own chip": "휴대전화 자체 칩",

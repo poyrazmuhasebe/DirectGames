@@ -226,13 +226,15 @@ private fun MaliSheet(game: GameEntry?, onClose: () -> Unit, keep: ((GameEntry) 
     fun set(m: Mali, v: String) { if (game != null) keep { it.copy(mali = if (v == m.of(null)) it.mali - m else it.mali + (m to v)) } else Settings.setMali(m, v.takeIf { it != m.usual }); version++; onChange() }
     Sheet("Mali", onClose) {
         version.let {
-            for (m in Mali.with(Components.chosen(PartType.DRIVER, game?.parts?.get(PartType.DRIVER)))) {
+            // The driver's files are looked into, so once is enough.
+            val all = remember { driverOf(game).let { d -> Mali.with(d).map { m -> m to Mali.choices(m, d) } } }
+            for ((m, choices) in all) {
                 val now = m.of(game)
                 if (m == Mali.HIDDEN) {
                     val on = now.split(',').filter { it.isNotEmpty() }.toSet()
                     PickSome(m.title, Mali.features.map { (n, v) -> Option(n, v) }, on) { v -> set(m, (if (v in on) on - v else on + v).joinToString(",")) }
                 } else if (m.isSwitch) Line(m.title, onOff(now == "on")) { set(m, if (now == "on") "off" else "on") }
-                else Pick(m.title, m.choices.map { Option(it.second, it.first) }, now) { set(m, it) }
+                else Pick(m.title, choices.map { Option(it.second, it.first) }, now, "Automatic".takeIf { choices.none { it.first == now } }) { set(m, it) }
             }
         }
     }
@@ -256,7 +258,8 @@ private fun CardSheet(now: String?, game: Boolean, onClose: () -> Unit, onPick: 
     }
 }
 
-private fun maliSays(game: GameEntry?) = Mali.entries.count { it.of(game) != it.usual }.let { if (it == 0) RECOMMENDED else "$it changed" }
+private fun driverOf(game: GameEntry?) = Components.chosen(PartType.DRIVER, game?.parts?.get(PartType.DRIVER))
+private fun maliSays(game: GameEntry?) = Mali.changed(game, driverOf(game)).let { if (it == 0) RECOMMENDED else "$it changed" }
 
 private const val TRANSLATOR = "PC code translator"
 

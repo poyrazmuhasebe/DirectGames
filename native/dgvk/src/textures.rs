@@ -18,12 +18,15 @@ pub enum Help { None, Processor, Plain, Small { hdr: bool } }
 
 static HELP: OnceLock<Help> = OnceLock::new();
 
-/// Whether this driver needs our help, and which. DG_TEXTURES asks for one way: small, plain or cpu.
+/// Whether this driver needs our help, and which. DG_TEXTURES asks for one way: small, plain or cpu, or for none.
 pub fn help(i: &Instance, gpu: vk::PhysicalDevice) -> Help {
     *HELP.get_or_init(|| {
         let f = unsafe { i.raw.get_physical_device_features(gpu) };
         let asked = std::env::var("DG_TEXTURES").unwrap_or_default();
-        if f.texture_compression_bc == vk::TRUE && asked.is_empty() { return Help::None; }
+        let says = f.texture_compression_bc == vk::TRUE;
+        let left = left(&asked, says, || ALL.into_iter().all(|x| takes(unsafe { i.raw.get_physical_device_format_properties(gpu, vk::Format::from_raw(x)) }.optimal_tiling_features)));
+        if asked == "none" { log!("compressed textures {}", if left { "are left to the driver" } else { "cannot be left to this driver" }); }
+        if left { return Help::None; }
         let reads = |x| unsafe { i.raw.get_physical_device_format_properties(gpu, x) }.optimal_tiling_features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR | vk::FormatFeatureFlags::TRANSFER_DST);
         let small = f.texture_compression_astc_ldr == vk::TRUE && f.texture_compression_etc2 == vk::TRUE && reads(vk::Format::ASTC_4X4_UNORM_BLOCK) && reads(vk::Format::EAC_R11G11_UNORM_BLOCK);
         let computes = unsafe { i.raw.get_physical_device_queue_family_properties(gpu) }.iter().all(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE) || !q.queue_flags.intersects(vk::QueueFlags::GRAPHICS | vk::QueueFlags::TRANSFER));
@@ -40,6 +43,25 @@ pub fn help(i: &Instance, gpu: vk::PhysicalDevice) -> Help {
 }
 
 pub fn needed(i: &Instance, gpu: vk::PhysicalDevice) -> bool { help(i, gpu) != Help::None }
+
+/// All packed formats of a PC, BC1 to BC7.
+const ALL: std::ops::RangeInclusive<i32> = vk::Format::BC1_RGB_UNORM_BLOCK.as_raw()..=vk::Format::BC7_SRGB_BLOCK.as_raw();
+
+/// What a driver that says yes to packed formats as a whole promises for each.
+fn takes(f: vk::FormatFeatureFlags) -> bool { f.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR | vk::FormatFeatureFlags::BLIT_SRC | vk::FormatFeatureFlags::TRANSFER_DST) }
+
+/// Whether they are left to the driver, which says yes to them as a whole or `takes` each. Without either
+/// DXVK would not start, so then the choice does not count.
+fn left(asked: &str, says: bool, takes: impl FnOnce() -> bool) -> bool {
+    match asked { "" => says, "none" => says || takes(), _ => false }
+}
+
+/// The driver takes every packed format but does not say so as a whole, as one that converts them itself
+/// may. DXVK wants to hear it, so we say it. Only where the textures are left to the driver by choice.
+pub fn unsaid(i: &Instance, gpu: vk::PhysicalDevice) -> bool {
+    static UNSAID: OnceLock<bool> = OnceLock::new();
+    *UNSAID.get_or_init(|| help(i, gpu) == Help::None && unsafe { i.raw.get_physical_device_features(gpu) }.texture_compression_bc != vk::TRUE)
+}
 
 /// The number of a packed format's shader and what it is told.
 fn shader(f: vk::Format) -> Option<(usize, u32)> {
@@ -347,7 +369,7 @@ pub fn warm(d: &std::sync::Arc<Device>) {
 pub unsafe extern "system" fn features1(gpu: vk::PhysicalDevice, out: *mut vk::PhysicalDeviceFeatures) {
     let Some(i) = instance::latest() else { return };
     (i.raw.fp_v1_0().get_physical_device_features)(gpu, out);
-    if needed(&i, gpu) { (*out).texture_compression_bc = vk::TRUE; }
+    if needed(&i, gpu) || unsaid(&i, gpu) { (*out).texture_compression_bc = vk::TRUE; }
 }
 
 const USES: vk::FormatFeatureFlags = vk::FormatFeatureFlags::from_raw(vk::FormatFeatureFlags::SAMPLED_IMAGE.as_raw() | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR.as_raw()
@@ -736,6 +758,31 @@ mod tests {
 
     /// Red above, blue below, by a block whose colours are red and blue.
     const RED_BLUE: [u8; 8] = [0x00, 0xf8, 0x1f, 0x00, 0x00, 0x00, 0x55, 0x55];
+
+    #[test]
+    fn only_a_driver_that_takes_them_is_left_alone() {
+        // Says yes to them as a whole, takes each.
+        for (asked, want) in [("", [false, false, true]), ("none", [false, true, true]), ("small", [false; 3]), ("plain", [false; 3]), ("cpu", [false; 3])] {
+            assert_eq!([(false, false), (false, true), (true, true)].map(|(says, each)| left(asked, says, || each)), want, "{asked}");
+        }
+        assert_eq!(ALL.count(), 16);
+        assert!(ALL.into_iter().all(|f| shader(vk::Format::from_raw(f)).is_some()));
+        let full = vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR | vk::FormatFeatureFlags::BLIT_SRC | vk::FormatFeatureFlags::TRANSFER_DST;
+        assert!(takes(full | vk::FormatFeatureFlags::SAMPLED_IMAGE) && !takes(full & !vk::FormatFeatureFlags::TRANSFER_DST) && !takes(vk::FormatFeatureFlags::empty()));
+    }
+
+    #[test]
+    fn a_device_is_not_asked_for_what_its_driver_does_not_say() {
+        let mut own = vk::PhysicalDeviceFeatures::default();
+        let asked = vk::PhysicalDeviceFeatures::default().texture_compression_bc(true).geometry_shader(true);
+        let mut info = vk::DeviceCreateInfo::default().enabled_features(&asked);
+        unsafe { take_feature(&mut info, &mut own); }
+        assert_eq!((own.texture_compression_bc, own.geometry_shader), (vk::FALSE, vk::TRUE));
+        let mut two = vk::PhysicalDeviceFeatures2::default().features(asked);
+        let mut info = vk::DeviceCreateInfo::default().push_next(&mut two);
+        unsafe { take_feature(&mut info, &mut own); }
+        assert_eq!((two.features.texture_compression_bc, two.features.geometry_shader), (vk::FALSE, vk::TRUE));
+    }
 
     #[test]
     fn a_block_comes_out_right() {

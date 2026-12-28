@@ -128,7 +128,7 @@ The app looks at the graphics chip and picks the parts that suit it.
 |---|---|---|
 | Driver | Turnip, built in | the phone's own; PanVK drivers by seven makers to download |
 | DirectX 8 to 11 | DXVK | DXVK-Sarek with the phone's own driver, DXVK with a PanVK driver; DXVK MaliBridge and DXML to download |
-| PC textures | read by the chip | converted by the chip into formats it knows, most at the size they have on a PC or twice that |
+| PC textures | read by the chip | converted by the chip into formats it knows, most at the size they have on a PC or twice that; or left to PanVK drivers that convert them themselves, such as FristOneRR's |
 | Extra settings | none needed | a Mali page: textures, graphics memory, driver features to hide |
 
 What is only for Mali is not shown on other phones.

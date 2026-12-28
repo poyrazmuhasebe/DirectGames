@@ -196,6 +196,7 @@
 "Textures": "テクスチャ",
 "Best picture": "最高画質",
 "By the processor": "プロセッサで処理",
+"None (by the driver)": "変換なし（ドライバーで処理）",
 "Graphics memory": "グラフィックメモリ",
 "Graphics card games see": "ゲームに見せるグラフィックカード",
 "The phone's own chip": "端末のチップ",

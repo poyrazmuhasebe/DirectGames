@@ -196,6 +196,7 @@
 "Textures": "纹理",
 "Best picture": "最佳画质",
 "By the processor": "由处理器处理",
+"None (by the driver)": "不转换（由驱动处理）",
 "Graphics memory": "显存",
 "Graphics card games see": "游戏识别到的显卡",
 "The phone's own chip": "手机自身的芯片",

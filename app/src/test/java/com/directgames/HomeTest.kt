@@ -555,6 +555,8 @@ val main = Thread.getAllStackTraces().keys.first { it.name.startsWith("SDK") }
             rule.onNodeWithText("System").performClick(); rule.waitForIdle()
             rule.onNodeWithText("Mali").performScrollTo().performClick(); rule.waitForIdle(); shot("mali")
             rule.onNodeWithText("Textures").performClick(); rule.waitForIdle()
+            // Nor can textures be left to another driver.
+            rule.onAllNodesWithText("None (by the driver)").assertCountEquals(0)
             rule.onNodeWithText("Small").performClick(); rule.waitForIdle()
             assertEquals(mapOf(Mali.TEXTURES to "small"), Library.load().first { it.id == "g1" }.mali)
             assertEquals(mapOf("DG_TEXTURES" to "small"), Mali.environment(Library.load().first { it.id == "g1" }, null))
