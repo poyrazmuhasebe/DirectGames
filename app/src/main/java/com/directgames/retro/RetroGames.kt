@@ -229,6 +229,9 @@ object RetroGames {
     fun value(key: String, name: String): String? = choices.optJSONObject(key)?.optString(name)?.ifEmpty { null }
     fun value(key: String, name: String, v: String?) = choose(key) { if (v == null) it.remove(name) else it.put(name, v) }
 
+    /** The graphics driver for a console: the user's choice, else ours where it runs; null = the phone's own, with which engines draw as they like. */
+    fun driver(c: Console, core: Core): com.directgames.core.Part? = if (core.vulkan) com.directgames.core.Components.chosen(com.directgames.core.PartType.DRIVER, value(c.id, "driver")) else null
+
     /** What an engine said about its settings when it ran last, so that they can be changed without it. */
     fun about(core: Core): JSONObject? = runCatching { JSONObject(File(home, "about-${core.id}.json").readText()) }.getOrNull() ?: runCatching { bundled(core.id)?.let(::JSONObject) }.getOrNull()
     fun about(core: Core, json: String) = write(File(home, "about-${core.id}.json"), json)

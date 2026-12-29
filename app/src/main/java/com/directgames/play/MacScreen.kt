@@ -148,7 +148,7 @@ class MacScreen : ComponentActivity() {
         arrow = Arrow(this)
         input = MacInput({ view.width to view.height }, points) { x, y -> arrow.at(view.x + x * view.width, view.y + y * view.height) }
         Inputs.taker = input
-        pad = MacPad(input) { r, ms -> ui.postDelayed(r, ms) }
+        pad = MacPad(input, { arrow.used = true }) { r, ms -> ui.postDelayed(r, ms) }
         buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { locked || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { open() }
         buttons.layout = Layout.of(entry.layout)
         buttons.visibility = View.GONE
@@ -436,7 +436,7 @@ class MacScreen : ComponentActivity() {
         if (l != label) { label = l; hud.engine(l) }
         arrow.visibility = if (inGame && !locked && arrow.used && !e.nativeIsCursorHidden()) View.VISIBLE else View.GONE
         showButtons()
-        pads?.gyro(inGame && front, display?.rotation ?: 0) { x, y -> input.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
+        pads?.gyro(inGame && front, display?.rotation ?: 0) { x, y -> arrow.used = true; input.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
         second.look(!loading && !leaving && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED), inGame)
         val hold = locked && inGame && hasMouse()
         if (hold != view.hasPointerCapture()) { if (hold) view.requestPointerCapture() else view.releasePointerCapture() }

@@ -38,7 +38,7 @@ internal fun RetroSavesGrid(activity: MainActivity, tabs: @Composable () -> Unit
         val l = list ?: return@Column
         if (l.isEmpty()) Text("No saves yet", Modifier.fillMaxWidth().padding(24.dp), color = Color.White, textAlign = TextAlign.Center)
         else LazyVerticalGrid(GridCells.Adaptive(118.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(l, key = { it.first.id }) { (c, n) -> ConsoleTile(c, n, null, {}) { files { open = c } } }
+            items(l, key = { it.first.id }) { (c, n) -> ConsoleTile(c, n, Modifier.fillMaxWidth(), null, {}) { files { open = c } } }
         }
     }
     open?.let { c -> ConsoleSaves(activity, c) { open = null; version++ } }

@@ -26,6 +26,7 @@ void say(const char* format, ...) {
     __android_log_write(ANDROID_LOG_INFO, "dgretro", line);
     if (logFile) { fprintf(logFile, "%s\n", line); fflush(logFile); } else fprintf(stderr, "%s\n", line);
 }
+/** Also to go on after the file was cleaned for sharing, which makes it a new one. */
 void logTo(const char* file) { FILE* f = fopen(file, "a"); if (f) logFile = f; }
 
 namespace {
@@ -101,6 +102,7 @@ struct State {
 
     std::atomic<long long> frames{0}, drawnFrames{0};
     bool once = false; int same = 0;
+    int loud = 0, seconds = 0; bool black = true;
     std::atomic<float> fps{0}, slow{0}, busy{0};
     std::vector<uint8_t> saved;         // battery memory as last written
     std::string saveFile;
@@ -172,12 +174,23 @@ void tell(const char* m) { if (!m || !*m) return; say("engine says: %s", m); std
 
 // ---- what an engine may ask for
 
+std::mutex saidLock; std::unordered_map<std::string, int> said;
 void engineLog(retro_log_level level, const char* format, ...) {
     if (level == RETRO_LOG_DEBUG) return;
     char line[1600]; va_list a; va_start(a, format); vsnprintf(line, sizeof line, format, a); va_end(a);
-    static std::atomic<int> count{0}; const int n = ++count;
-    // Some engines repeat themselves thousands of times.
-    if (n < 3000 || (level == RETRO_LOG_ERROR && n < 6000)) say("%c %s", "DIWE"[std::min<int>(level, 3)], line);
+    for (size_t n = strlen(line); n && (line[n - 1] == '\n' || line[n - 1] == ' ');) line[--n] = 0;
+    // Some engines repeat themselves thousands of times, and what matters would no longer fit.
+    std::lock_guard l(saidLock); const int same = ++said[line];
+    if (same > 5) return;
+    static int count = 0; const int n = ++count;
+    if (n < 3000 || (level == RETRO_LOG_ERROR && n < 6000)) say("%c %s%s", "DIWE"[std::min<int>(level, 3)], line, same == 5 ? "   (again and again)" : "");
+}
+/** Lines that came more than once, the most frequent first. */
+void repeated() {
+    std::lock_guard l(saidLock); std::vector<std::pair<int, std::string>> most;
+    for (auto& [t, n] : said) if (n > 5) most.emplace_back(n, t);
+    std::sort(most.rbegin(), most.rend());
+    for (size_t i = 0; i < most.size() && i < 12; i++) say("%d times: %s", most[i].first, most[i].second.c_str());
 }
 retro_time_t micros() { return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now().time_since_epoch()).count(); }
 uint64_t abilities() { return RETRO_SIMD_NEON | RETRO_SIMD_ASIMD; }
@@ -301,8 +314,10 @@ void video(const void* data, unsigned w, unsigned h, size_t pitch) {
     if (S->hardware && !S->vulkan) S->gl.engines();
 }
 bool quiet() { return S->speed != 1.f; }
-void sound(int16_t l, int16_t r) { static int16_t some[256][2]; static int n = 0; some[n][0] = l; some[n][1] = r; if (++n == 256) { n = 0; if (!quiet()) S->audio.put(some[0], 256); } }
-size_t sounds(const int16_t* d, size_t n) { if (!quiet()) S->audio.put(d, n); return n; }
+/** The loudest there was, for the log. */
+void hear(const int16_t* d, size_t n) { int m = S->loud; for (size_t i = 0; i < n * 2; i += 7) m = std::max(m, std::abs(int(d[i]))); S->loud = m; }
+void sound(int16_t l, int16_t r) { static int16_t some[256][2]; static int n = 0; some[n][0] = l; some[n][1] = r; if (++n == 256) { n = 0; hear(some[0], 256); if (!quiet()) S->audio.put(some[0], 256); } }
+size_t sounds(const int16_t* d, size_t n) { hear(d, n); if (!quiet()) S->audio.put(d, n); return n; }
 
 void poll() { S->fx = S->mx.exchange(0); S->fy = S->my.exchange(0); }
 int16_t state(unsigned port, unsigned device, unsigned index, unsigned id) {
@@ -401,6 +416,19 @@ void present() {
     if (S->hardware && !S->vulkan) g.engines();
 }
 
+/** Once a second: what there is to see and to hear, written down at a few moments and when the first picture that is not black comes. */
+void witness() {
+    auto& s = *S; const int n = ++s.seconds;
+    const bool moment = n == 3 || n == 10 || n == 20 || n == 40 || n % 60 == 0;
+    if (!moment && (!s.black || n > 300)) return;
+    if (!s.shown) { if (moment) say("after %d s: %lld runs, the engine has given no picture; sound: %s", n, static_cast<long long>(s.frames), s.loud > 60 ? "yes" : "silent"); return; }
+    s.gl.mine(); const auto [light, seen] = s.gl.light(s.shown, s.shownW, s.shownH, s.texW, s.texH); if (s.hardware && !s.vulkan) s.gl.engines();
+    const bool first = s.black && seen > 1; if (first) s.black = false;
+    if (moment || first) say("after %d s: %lld runs, %lld shown, picture %dx%d %s (light %d of 255, %d %% not black)%s; sound: %s", n, static_cast<long long>(s.frames), static_cast<long long>(s.drawnFrames), s.shownW, s.shownH,
+        seen > 1 ? "is there" : "is BLACK", light, seen, s.gl.shows() ? "" : ", NOTHING TO SHOW IT ON", s.loud > 60 ? "yes" : "silent");
+    s.loud = 0;
+}
+
 }  // namespace
 
 std::string host::run(const Start& start) {
@@ -417,6 +445,7 @@ std::string host::run(const Start& start) {
     if (!s.gl.start()) return over("The picture could not be set up");
     auto& c = s.core;
     if (std::string e = c.load(start.core.c_str()); !e.empty()) return over(e);
+    if (!start.driver.empty()) { s.vk.choose(start.driver, start.open); Vk::redirect(reinterpret_cast<void*>(c.retro_init)); }
     retro_system_info info{}; c.retro_get_system_info(&info);
     say("engine: %s %s", info.library_name, info.library_version);
     c.retro_set_environment(ask);
@@ -428,7 +457,7 @@ std::string host::run(const Start& start) {
     c.retro_get_system_av_info(&s.av);
     say("game: %ux%u (up to %ux%u), shape %.3f, %.3f pictures and %.0f sounds a second", s.av.geometry.base_width, s.av.geometry.base_height, s.av.geometry.max_width, s.av.geometry.max_height, s.av.geometry.aspect_ratio, s.av.timing.fps, s.av.timing.sample_rate);
     if (s.hardware) {
-        if (s.vulkan) { if (!s.vk.start(start.driver, start.open)) { c.retro_unload_game(); c.retro_deinit(); return over("The engine needs Vulkan, which could not be set up"); } }
+        if (s.vulkan) { if (!s.vk.start()) { c.retro_unload_game(); c.retro_deinit(); return over("The engine needs Vulkan, which could not be set up"); } }
         else if (!s.gl.lend(s.av.geometry.max_width, s.av.geometry.max_height, s.hw.depth, s.hw.stencil)) { c.retro_unload_game(); c.retro_deinit(); return over("The engine's drawing could not be set up"); }
         if (s.hw.context_reset) s.hw.context_reset();
     }
@@ -490,7 +519,7 @@ std::string host::run(const Start& start) {
         // Too late by more than a few pictures: it goes on from here instead of racing after them.
         if (next < done - std::chrono::milliseconds(60)) next = done;
         if (next > done) std::this_thread::sleep_until(next);
-        if (const double t = std::chrono::duration<double>(Clock::now() - second).count(); t >= 1) { s.fps = float(count / t); s.slow = float(worst * 1000); s.busy = float(work / t * 100); count = 0; worst = work = 0; second = Clock::now();
+        if (const double t = std::chrono::duration<double>(Clock::now() - second).count(); t >= 1) { s.fps = float(count / t); s.slow = float(worst * 1000); s.busy = float(work / t * 100); count = 0; worst = work = 0; second = Clock::now(); witness();
             if (!s.states && s.frames < 1200) s.states = c.retro_serialize_size() > 0;
             if (s.hasDiscs && s.discs.get_num_images) { s.discCount = int(s.discs.get_num_images()); s.discNow = int(s.discs.get_image_index()); } }
         if (Clock::now() - kept > std::chrono::seconds(5)) { keep(); kept = Clock::now(); }
@@ -501,6 +530,7 @@ std::string host::run(const Start& start) {
     if (s.hardware && s.hw.context_destroy) s.hw.context_destroy();
     c.retro_unload_game();
     c.retro_deinit();
+    repeated();
     say("over after %lld pictures, %d times without sound", static_cast<long long>(s.frames), s.audio.starved.load());
     (void)mine;
     return over("");

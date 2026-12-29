@@ -8,6 +8,9 @@
 #include "include/libretro_vulkan.h"
 #include "gl.h"
 #include <dlfcn.h>
+#include <elf.h>
+#include <link.h>
+#include <sys/mman.h>
 #include <media/NdkImageReader.h>
 #include <mutex>
 #include <set>
@@ -54,7 +57,7 @@ class Vk {
     }
     std::vector<std::string> has;
     void look(VkPhysicalDevice g) { uint32_t n = 0; vkEnumerateDeviceExtensionProperties(g, nullptr, &n, nullptr); std::vector<VkExtensionProperties> e(n); vkEnumerateDeviceExtensionProperties(g, nullptr, &n, e.data()); has.clear(); for (auto& x : e) has.emplace_back(x.extensionName); }
-    std::vector<const char*> usable() { std::vector<const char*> v; for (auto w : wanted()) for (auto& h : has) if (h == w) v.push_back(w); return v; }
+    std::vector<const char*> usable() { std::vector<const char*> v; for (auto w : wanted()) for (auto& h : has) if (h == w && !(chosen && strstr(w, "swapchain"))) v.push_back(w); return v; }
 
     // Engines that make their device themselves hand us what they want; ours comes on top.
     static VkInstance wrapInstance(void* me, const VkInstanceCreateInfo* i) {
@@ -73,7 +76,8 @@ class Vk {
     static VkDevice wrapDevice(VkPhysicalDevice g, void* me, const VkDeviceCreateInfo* i) {
         auto& v = *static_cast<Vk*>(me);
         v.look(g);
-        VkDeviceCreateInfo info = *i; std::vector<const char*> e(i->ppEnabledExtensionNames, i->ppEnabledExtensionNames + i->enabledExtensionCount);
+        VkDeviceCreateInfo info = *i; std::vector<const char*> e;
+        for (uint32_t k = 0; k < i->enabledExtensionCount; k++) if (!chosen || !strstr(i->ppEnabledExtensionNames[k], "swapchain")) e.push_back(i->ppEnabledExtensionNames[k]);
         for (auto w : v.usable()) { bool there = false; for (auto x : e) there |= !strcmp(x, w); if (!there) e.push_back(w); }
         info.ppEnabledExtensionNames = e.data(); info.enabledExtensionCount = static_cast<uint32_t>(e.size());
         VkDevice out = VK_NULL_HANDLE; const VkResult r = v.vkCreateDevice(g, &info, nullptr, &out);
@@ -84,10 +88,98 @@ class Vk {
     // Some engines do not start without a surface, although they never draw into it: a small one nobody sees.
     AImageReader* unseen = nullptr; VkSurfaceKHR surface = VK_NULL_HANDLE;
     void unseenSurface() {
-        auto make = library ? nullptr : reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(gipa(instance, "vkCreateAndroidSurfaceKHR")); ANativeWindow* w = nullptr;
+        if (library) { makeSurface(instance, nullptr, nullptr, &surface); return; }
+        auto make = reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(gipa(instance, "vkCreateAndroidSurfaceKHR")); ANativeWindow* w = nullptr;
         if (!make || AImageReader_newWithUsage(16, 16, AIMAGE_FORMAT_PRIVATE, AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, 3, &unseen) != AMEDIA_OK || AImageReader_getWindow(unseen, &w) != AMEDIA_OK) return;
         VkAndroidSurfaceCreateInfoKHR i{VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR}; i.window = w;
         if (make(instance, &i, nullptr, &surface) != VK_SUCCESS) surface = VK_NULL_HANDLE;
+    }
+
+    // Qualcomm's own driver mixes up what engines read of the picture they are drawing (VK_EXT_rasterization_order_attachment_access):
+    // Need for Speed Underground 2 had a black car and blocks beside it. Without that extension they put a barrier in between, which is right.
+    static inline PFN_vkGetInstanceProcAddr real = nullptr; static inline PFN_vkEnumerateDeviceExtensionProperties realList = nullptr; static inline PFN_vkGetPhysicalDeviceProperties realAbout = nullptr;
+    static VKAPI_ATTR VkResult VKAPI_CALL list(VkPhysicalDevice g, const char* layer, uint32_t* n, VkExtensionProperties* out) {
+        uint32_t k = 0; if (VkResult r = realList(g, layer, &k, nullptr); r != VK_SUCCESS) return r;
+        std::vector<VkExtensionProperties> e(k); if (VkResult r = realList(g, layer, &k, e.data()); r < 0) return r;
+        e.resize(k); VkPhysicalDeviceProperties p; realAbout(g, &p);
+        if (chosen) also(e, "VK_KHR_swapchain");
+        else if (p.vendorID == 0x5143) std::erase_if(e, [](auto& x) { return !strcmp(x.extensionName, "VK_EXT_rasterization_order_attachment_access") || !strcmp(x.extensionName, "VK_ARM_rasterization_order_attachment_access"); });
+        return hand(e, n, out);
+    }
+    // A driver opened as a file knows no windows, but PPSSPP and Dolphin ask for one before they start. They never show anything on it
+    // (they hand their pictures to us), so it is enough to say yes.
+    static VKAPI_ATTR VkResult VKAPI_CALL instanceList(const char* layer, uint32_t* n, VkExtensionProperties* out) {
+        auto ask = reinterpret_cast<PFN_vkEnumerateInstanceExtensionProperties>(real(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties"));
+        uint32_t k = 0; if (VkResult r = ask(layer, &k, nullptr); r != VK_SUCCESS) return r;
+        std::vector<VkExtensionProperties> e(k); ask(layer, &k, e.data()); e.resize(k); for (auto w : {"VK_KHR_surface", "VK_KHR_android_surface"}) also(e, w);
+        return hand(e, n, out);
+    }
+    static void also(std::vector<VkExtensionProperties>& e, const char* name) { for (auto& x : e) if (!strcmp(x.extensionName, name)) return; VkExtensionProperties p{}; strncpy(p.extensionName, name, sizeof p.extensionName - 1); p.specVersion = 25; e.push_back(p); }
+    template <class T> static VkResult hand(const std::vector<T>& e, uint32_t* n, T* out) {
+        if (!out) { *n = uint32_t(e.size()); return VK_SUCCESS; }
+        const uint32_t some = std::min<uint32_t>(*n, uint32_t(e.size())); std::copy_n(e.begin(), some, out); *n = some; return some < e.size() ? VK_INCOMPLETE : VK_SUCCESS;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL makeSurface(VkInstance, const VkAndroidSurfaceCreateInfoKHR*, const VkAllocationCallbacks*, VkSurfaceKHR* out) { *out = VkSurfaceKHR(uint64_t(1)); return VK_SUCCESS; }
+    static VKAPI_ATTR void VKAPI_CALL dropSurface(VkInstance, VkSurfaceKHR, const VkAllocationCallbacks*) {}
+    static VKAPI_ATTR VkResult VKAPI_CALL shows(VkPhysicalDevice, uint32_t, VkSurfaceKHR, VkBool32* yes) { *yes = VK_TRUE; return VK_SUCCESS; }
+    static VKAPI_ATTR VkResult VKAPI_CALL abilities(VkPhysicalDevice, VkSurfaceKHR, VkSurfaceCapabilitiesKHR* c) {
+        *c = {}; c->minImageCount = 2; c->maxImageCount = 8; c->currentExtent = {16, 16}; c->minImageExtent = {1, 1}; c->maxImageExtent = {4096, 4096}; c->maxImageArrayLayers = 1;
+        c->supportedTransforms = c->currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR; c->supportedCompositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR | VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+        c->supportedUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT; return VK_SUCCESS;
+    }
+    static VKAPI_ATTR VkResult VKAPI_CALL formats(VkPhysicalDevice, VkSurfaceKHR, uint32_t* n, VkSurfaceFormatKHR* out) { return hand<VkSurfaceFormatKHR>({{VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}}, n, out); }
+    static VKAPI_ATTR VkResult VKAPI_CALL modes(VkPhysicalDevice, VkSurfaceKHR, uint32_t* n, VkPresentModeKHR* out) { return hand<VkPresentModeKHR>({VK_PRESENT_MODE_FIFO_KHR, VK_PRESENT_MODE_MAILBOX_KHR}, n, out); }
+
+    // Never called by an engine that puts its own in their place, but it takes a missing one for an old driver.
+    static VKAPI_ATTR VkResult VKAPI_CALL nothing() { return VK_ERROR_OUT_OF_DATE_KHR; }
+    static inline PFN_vkGetDeviceProcAddr realDevice = nullptr;
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL deviceDoor(VkDevice d, const char* name) {
+        if (auto f = realDevice(d, name)) return f;
+        for (auto n : {"vkCreateSwapchainKHR", "vkDestroySwapchainKHR", "vkGetSwapchainImagesKHR", "vkAcquireNextImageKHR", "vkQueuePresentKHR"}) if (!strcmp(n, name)) return reinterpret_cast<PFN_vkVoidFunction>(&nothing);
+        return nullptr;
+    }
+    // What we have promised in the lists must not reach the driver.
+    static VKAPI_ATTR VkResult VKAPI_CALL makeInstance(const VkInstanceCreateInfo* i, const VkAllocationCallbacks* a, VkInstance* out) {
+        VkInstanceCreateInfo info = *i; std::vector<const char*> e; for (uint32_t k = 0; k < i->enabledExtensionCount; k++) if (!strstr(i->ppEnabledExtensionNames[k], "surface")) e.push_back(i->ppEnabledExtensionNames[k]);
+        info.ppEnabledExtensionNames = e.data(); info.enabledExtensionCount = uint32_t(e.size()); return reinterpret_cast<PFN_vkCreateInstance>(real(VK_NULL_HANDLE, "vkCreateInstance"))(&info, a, out);
+    }
+    static inline PFN_vkCreateDevice realMake = nullptr;
+    static VKAPI_ATTR VkResult VKAPI_CALL makeDevice(VkPhysicalDevice g, const VkDeviceCreateInfo* i, const VkAllocationCallbacks* a, VkDevice* out) {
+        VkDeviceCreateInfo info = *i; std::vector<const char*> e; for (uint32_t k = 0; k < i->enabledExtensionCount; k++) if (!strstr(i->ppEnabledExtensionNames[k], "swapchain")) e.push_back(i->ppEnabledExtensionNames[k]);
+        info.ppEnabledExtensionNames = e.data(); info.enabledExtensionCount = uint32_t(e.size()); return realMake(g, &info, a, out);
+    }
+    static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL door(VkInstance i, const char* name) {
+        auto as = [](auto f) { return reinterpret_cast<PFN_vkVoidFunction>(f); };
+        if (i && !strcmp(name, "vkEnumerateDeviceExtensionProperties")) {
+            realList = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(real(i, name)); realAbout = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(real(i, "vkGetPhysicalDeviceProperties"));
+            return realList && realAbout ? as(&list) : nullptr;
+        }
+        if (!strcmp(name, "vkGetInstanceProcAddr")) return as(&door);
+        if (chosen) {
+            if (i && !strcmp(name, "vkGetDeviceProcAddr")) { realDevice = reinterpret_cast<PFN_vkGetDeviceProcAddr>(real(i, name)); return as(&deviceDoor); }
+            for (auto n : {"vkCreateSwapchainKHR", "vkDestroySwapchainKHR", "vkGetSwapchainImagesKHR", "vkAcquireNextImageKHR", "vkQueuePresentKHR"}) if (!strcmp(n, name)) return as(&nothing);
+            if (!strcmp(name, "vkCreateInstance")) return as(&makeInstance);
+            if (i && !strcmp(name, "vkCreateDevice")) { realMake = reinterpret_cast<PFN_vkCreateDevice>(real(i, name)); return as(&makeDevice); }
+            if (!strcmp(name, "vkEnumerateInstanceExtensionProperties")) return as(&instanceList);
+            if (!strcmp(name, "vkCreateAndroidSurfaceKHR")) return as(&makeSurface);
+            if (!strcmp(name, "vkDestroySurfaceKHR")) return as(&dropSurface);
+            if (!strcmp(name, "vkGetPhysicalDeviceSurfaceSupportKHR")) return as(&shows);
+            if (!strcmp(name, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) return as(&abilities);
+            if (!strcmp(name, "vkGetPhysicalDeviceSurfaceFormatsKHR")) return as(&formats);
+            if (!strcmp(name, "vkGetPhysicalDeviceSurfacePresentModesKHR")) return as(&modes);
+        }
+        return real(i, name);
+    }
+
+    /** The driver the user has chosen, or ours; null = the phone's own. */
+    static inline PFN_vkGetInstanceProcAddr chosen = nullptr;
+    static inline VkInstance helper = VK_NULL_HANDLE;
+    static void* find(void* library, const char* name) {
+        if (chosen && !strcmp(name, "vkGetInstanceProcAddr")) return reinterpret_cast<void*>(&door);
+        // PPSSPP looks up everything this way before it has an instance; the driver tells most of it only for one.
+        if (chosen && !strncmp(name, "vk", 2) && !helper) { VkApplicationInfo a{VK_STRUCTURE_TYPE_APPLICATION_INFO}; a.apiVersion = VK_API_VERSION_1_1; VkInstanceCreateInfo i{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO}; i.pApplicationInfo = &a; makeInstance(&i, nullptr, &helper); }
+        if (chosen && !strncmp(name, "vk", 2)) if (auto f = door(strcmp(name, "vkCreateInstance") && strcmp(name, "vkEnumerateInstanceExtensionProperties") ? helper : VK_NULL_HANDLE, name)) return reinterpret_cast<void*>(f);
+        return dlsym(library, name);
     }
 
     bool drop(const char* why) { say("vulkan: %s", why); return false; }
@@ -125,19 +217,39 @@ public:
     explicit Vk(Gl& g) : gl(g) {}
     std::string name;
 
+    /** LRPS2 asks Android's Vulkan for its functions, whatever it was handed; with another driver's instance that crashes. [inside]: any function of the engine. */
+    static void redirect(void* inside) {
+        Dl_info at; if (!dladdr(inside, &at)) return;
+        const auto base = reinterpret_cast<uintptr_t>(at.dli_fbase); const auto* head = reinterpret_cast<const Elf64_Ehdr*>(base); const auto* part = reinterpret_cast<const Elf64_Phdr*>(base + head->e_phoff);
+        const Elf64_Dyn* d = nullptr; for (int i = 0; i < head->e_phnum; i++) if (part[i].p_type == PT_DYNAMIC) d = reinterpret_cast<const Elf64_Dyn*>(base + part[i].p_vaddr);
+        const Elf64_Rela* jumps = nullptr; size_t size = 0; const Elf64_Sym* symbols = nullptr; const char* names = nullptr;
+        for (; d && d->d_tag != DT_NULL; d++) switch (d->d_tag) { case DT_JMPREL: jumps = reinterpret_cast<const Elf64_Rela*>(base + d->d_un.d_ptr); break; case DT_PLTRELSZ: size = d->d_un.d_val; break;
+            case DT_SYMTAB: symbols = reinterpret_cast<const Elf64_Sym*>(base + d->d_un.d_ptr); break; case DT_STRTAB: names = reinterpret_cast<const char*>(base + d->d_un.d_ptr); break; default: break; }
+        if (!jumps || !symbols || !names) return;
+        const uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
+        for (size_t i = 0; i < size / sizeof(Elf64_Rela); i++) if (!strcmp(names + symbols[ELF64_R_SYM(jumps[i].r_info)].st_name, "dlsym")) {
+            const uintptr_t slot = base + jumps[i].r_offset;
+            if (mprotect(reinterpret_cast<void*>(slot & ~(page - 1)), page, PROT_READ | PROT_WRITE) == 0) { *reinterpret_cast<void**>(slot) = reinterpret_cast<void*>(&find); mprotect(reinterpret_cast<void*>(slot & ~(page - 1)), page, PROT_READ); }
+        }
+    }
+
     void agree(const retro_hw_render_context_negotiation_interface_vulkan* d) { deal = d; }
 
-    /** [driver]: a file, or empty for the phone's own. */
-    bool start(const std::string& driver, void* (*open)(const char*)) {
+    /** Opens [driver], a file. Before the engine starts: some look for Vulkan at once. */
+    void choose(const std::string& driver, void* (*open)(const char*)) {
         if (!driver.empty()) {
             void* l = open ? open(driver.c_str()) : nullptr;
             if (!l) l = dlopen(driver.c_str(), RTLD_NOW | RTLD_LOCAL);
             auto m = l ? static_cast<const Module*>(dlsym(l, "HMI")) : nullptr; Hardware* hw = nullptr;
-            if (m && m->methods && m->methods->open(m, "vk0", reinterpret_cast<void**>(&hw)) == 0 && hw) { gipa = hw->get; library = l; }
+            if (m && m->methods && m->methods->open(m, "vk0", reinterpret_cast<void**>(&hw)) == 0 && hw) { real = chosen = hw->get; gipa = door; library = l; }
             else say("vulkan: the chosen driver does not open (%s), the phone's own instead", dlerror());
         }
+    }
+
+    bool start() {
         if (!gipa) { void* l = dlopen("libvulkan.so", RTLD_NOW); if (l) gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(l, "vkGetInstanceProcAddr")); }
         if (!gipa) return drop("not there");
+        if (!library) { real = gipa; gipa = door; }
         const VkApplicationInfo* app = deal && deal->get_application_info ? deal->get_application_info() : nullptr;
         VkApplicationInfo mine{VK_STRUCTURE_TYPE_APPLICATION_INFO}; mine.pApplicationName = "DirectGames"; mine.apiVersion = VK_API_VERSION_1_1;
         if (!app) app = &mine;

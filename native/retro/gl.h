@@ -101,6 +101,8 @@ class Gl {
         return s;
     }
 
+    GLuint tinyPicture = 0, tinyFrame = 0;
+
 public:
     // The engine's own frame buffer.
     GLuint frame = 0, colour = 0, depth = 0;
@@ -276,6 +278,20 @@ public:
     void forget() { lastW = lastH = 0; }
     bool swap() { return window != EGL_NO_SURFACE && eglSwapBuffers(display, window); }
     void bindWindow() { glBindFramebuffer(GL_FRAMEBUFFER, 0); }
+
+    /** How light the picture is on average (0 to 255), and how much of it is not black (percent): for the log of a game that stays black. */
+    std::pair<int, int> light(GLuint t, int w, int h, int tw, int th) {
+        constexpr int A = 64, B = 36;
+        if (!tinyFrame) {
+            glGenTextures(1, &tinyPicture); glBindTexture(GL_TEXTURE_2D, tinyPicture); glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, A, B);
+            glGenFramebuffers(1, &tinyFrame); glBindFramebuffer(GL_FRAMEBUFFER, tinyFrame); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tinyPicture, 0);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, tinyFrame); draw(t, w, h, tw, th, true, 0, 0, A, B);
+        uint8_t px[A * B * 4]; glPixelStorei(GL_PACK_ALIGNMENT, 4); glReadPixels(0, 0, A, B, GL_RGBA, GL_UNSIGNED_BYTE, px); glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        long sum = 0; int seen = 0;
+        for (int i = 0; i < A * B; i++) { const int l = std::max({px[i * 4], px[i * 4 + 1], px[i * 4 + 2]}); sum += l; seen += l > 12; }
+        return {int(sum / (A * B)), seen * 100 / (A * B)};
+    }
 
     /** The picture as a file (PPM), for saved states and for tests. */
     bool shot(GLuint t, int w, int h, int tw, int th, bool upsideDown, int turn, const char* file) {

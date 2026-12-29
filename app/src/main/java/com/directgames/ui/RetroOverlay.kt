@@ -113,6 +113,7 @@ private fun BoxScope.Menu(a: RetroScreen) {
                                 Line("Cheats", if (a.cheatsNow.isEmpty()) "Off" else "On") { cheats = true }
                                 Pick("Volume", percents(0, 25, 50, 75, 100, off = true), a.volumeNow) { a.volume(it); version++ }
                                 Line("Restart the console") { a.reset() }
+                                if (a.logged) Line("Share log") { a.shareLogs() }
                                 Line("Quit game", warn = true) { a.quit() }
                             }
                             1 -> {

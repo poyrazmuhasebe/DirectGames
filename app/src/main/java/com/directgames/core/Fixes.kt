@@ -20,20 +20,22 @@ object Fixes {
             l.startsWith("= ") -> what = l.drop(2).trim()
             else -> {
                 val (number, name) = l.substringBefore(' ') to l.substringAfter(' ', "")
-                numbers[number] = numbers[number].orEmpty() + what
+                numbers[number] = (numbers[number].orEmpty() + what).distinct()
                 plain(name).takeIf { it.isNotEmpty() }?.let { names[it] = names[it].orEmpty() + what }
             }
         }
         return Table(numbers, names)
     }
 
-    /** Copies from other stores have no Steam number, and write the name a little differently. */
+    /** Copies from other stores write the name a little differently. */
     internal fun plain(name: String) = name.lowercase().replace("™", "").replace("®", "").replace("&", " and ").filter { it.isLetterOrDigit() }
 
     fun of(game: GameEntry): List<String> = of(game, table)
     internal fun of(game: GameEntry, t: Table): List<String> =
         game.origin?.takeIf { it.store == StoreId.STEAM }?.app?.let { t.numbers[it].orEmpty() }
-            ?: t.names[plain(game.title ?: game.name)] ?: t.names[plain(game.name)].orEmpty()
+            ?: t.names[plain(game.title ?: game.name)] ?: t.names[plain(game.name)]
+            // Another store may add to the name (Arcanum: Of Steamworks and Magick Obscura); the art finder knows the number.
+            ?: game.steam?.let { t.numbers["$it"] }.orEmpty()
 
     fun variables(fixes: List<String>): Map<String, String> = fixes.filter { it.matches(Regex("[A-Za-z0-9_]+=.*")) }.associate { it.substringBefore('=') to it.substringAfter('=') }
     /** The number of cores a game can take: null = any, 0 = no slow ones. */

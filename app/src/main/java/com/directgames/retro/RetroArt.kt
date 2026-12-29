@@ -3,7 +3,9 @@ package com.directgames.retro
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import com.directgames.core.Components
+import com.directgames.core.Paths
 import com.directgames.core.Settings
+import com.directgames.core.Slot
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -71,11 +73,21 @@ object RetroArt {
         return false
     }
 
+    /** The user's own pictures of a console: on its card, and behind the page. */
+    fun own(console: String, slot: Slot) = File(Paths.files, "retro/consoles/$console-${slot.name.lowercase()}.jpg")
+    /** [from]: null takes it away again. */
+    fun own(console: String, slot: Slot, from: File?): Boolean {
+        val to = own(console, slot)
+        val ok = if (from == null) !to.exists() || to.delete() else runCatching { keep(from.readBytes(), to, if (slot == Slot.COVER) 420 else 1920) }.getOrDefault(false)
+        if (ok) RetroGames.art++
+        return ok
+    }
+
     /** Small enough for a list of hundreds. */
-    fun keep(b: ByteArray, to: File): Boolean {
+    fun keep(b: ByteArray, to: File, width: Int = 420): Boolean {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(b, 0, b.size, o)
         if (o.outWidth <= 0) return false
-        o.inJustDecodeBounds = false; o.inSampleSize = maxOf(1, Integer.highestOneBit(maxOf(1, o.outWidth / 420)))
+        o.inJustDecodeBounds = false; o.inSampleSize = maxOf(1, Integer.highestOneBit(maxOf(1, o.outWidth / width)))
         val p = BitmapFactory.decodeByteArray(b, 0, b.size, o) ?: return false
         to.parentFile?.mkdirs(); val next = File(to.path + ".new")
         next.outputStream().use { p.compress(Bitmap.CompressFormat.JPEG, 88, it) }

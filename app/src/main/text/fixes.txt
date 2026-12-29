@@ -112,6 +112,7 @@
 229480 Dungeons & Dragons: Chronicles of Mystara
 = WINEDLLOVERRIDES=ddraw=n,b
 500810 Arcanum
+500810 Arcanum: Of Steamworks and Magick Obscura
 4249100 Resident Evil (1996)
 4249110 Resident Evil 2 (1998)
 4249130 Dino Crisis

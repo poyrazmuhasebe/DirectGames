@@ -28,6 +28,7 @@ object Logs {
     class Run(val wine: File, val screen: File, val dir: File?, val began: Long)
 
     private const val KEEP = 5
+    const val RETRO = "Retro"
     private const val NOW = "current"
     private const val INFO = "info.txt"
     private fun stamp(t: Long) = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date(t))
@@ -41,14 +42,16 @@ object Logs {
         else -> File(p)
     }.let { File(it, "DirectGames/logs") }
 
-    private fun folder(game: GameEntry) = File(root, game.name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim(' ', '.').ifEmpty { game.id })
+    private fun folder(game: GameEntry) = folder(game.name, game.id, null)
+    /** [console]: games of old consoles lie in a folder for each console, apart from the others. */
+    private fun folder(name: String, id: String, console: String?) = File(if (console == null) root else File(root, "$RETRO/$console"), name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim(' ', '.').ifEmpty { id })
 
-    fun begin(context: Context, game: GameEntry, info: String): Run {
+    fun begin(context: Context, game: GameEntry, info: String, console: String? = null): Run {
         val began = System.currentTimeMillis()
         // Earlier versions kept them where nobody looks.
         Paths.logs(context).listFiles().orEmpty().forEach { it.delete() }
         if (Settings.logs) runCatching {
-            val home = folder(game)
+            val home = folder(game.name, game.id, console)
             val now = File(home, NOW)
             if (File(now, INFO).isFile) { crash(context, now); clean(context, game, now); now.renameTo(File(home, stamp(File(now, INFO).lastModified()))) }
             prune(home, KEEP - 1)
@@ -132,7 +135,24 @@ object Logs {
     }
 
     /** Games there are logs of, the last played first. */
-    fun games(): List<File> = root.listFiles().orEmpty().filter { d -> d.isDirectory && d.listFiles().orEmpty().any { it.name == NOW || stamped.matches(it.name) } }.sortedByDescending { File(it, "$NOW/$INFO").lastModified() }
+    fun games(): List<File> = (root.listFiles().orEmpty().toList() + File(root, RETRO).listFiles().orEmpty().flatMap { it.listFiles().orEmpty().toList() })
+        .filter { d -> d.isDirectory && d.listFiles().orEmpty().any { it.name == NOW || stamped.matches(it.name) } }.sortedByDescending { File(it, "$NOW/$INFO").lastModified() }
+
+    /** 0.8.1 kept the logs of old consoles' games among the others. [consoles]: their names, the line after "Start" in those logs. */
+    fun sort(consoles: Set<String>) {
+        for (d in root.listFiles().orEmpty().filter { it.isDirectory && it.name != RETRO }) runCatching {
+            val info = (listOf(File(d, NOW)) + d.listFiles().orEmpty().filter { stamped.matches(it.name) }).map { File(it, INFO) }.firstOrNull { it.isFile } ?: return@runCatching
+            val console = info.readLines().let { l -> l.getOrNull(l.indexOf("== Start") + 1)?.takeIf { it in consoles && "== Start" in l } } ?: return@runCatching
+            val to = File(root, "$RETRO/$console/${d.name}")
+            if (!to.exists()) { to.parentFile!!.mkdirs(); d.renameTo(to) }
+        }
+    }
+
+    /** Where the logs of a game are, if there are any. */
+    fun of(name: String, id: String, console: String? = null): File? = folder(name, id, console).takeIf { File(it, "$NOW/$INFO").isFile }
+
+    /** What Android has written so far, for a game that is still running. */
+    fun soFar(run: Run) { run.dir?.let { android(run.began, File(it, "android.log")) } }
 
     /** All logs of one game in one .zip. Off the main thread. */
     fun pack(context: Context, game: File): File {

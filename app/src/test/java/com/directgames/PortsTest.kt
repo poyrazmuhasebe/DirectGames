@@ -889,7 +889,11 @@ class PortsTest {
         // An archive that is there spares the room only when it holds just these files.
         val zip = PortData.Plan(src, to, PortData.Shape.ZIP, move = true)
         zip.zipFile.parentFile!!.mkdirs(); zip.zipFile.writeText("another"); assertTrue(PortData.needs(zip, PortData.files(zip)) > 0)
-        zip.zipFile.delete(); PortData.copy(PortData.Plan(src, to, PortData.Shape.ZIP)); assertEquals(0L, PortData.needs(zip, PortData.files(zip)))
+        zip.zipFile.delete(); PortData.copy(PortData.Plan(src, to, PortData.Shape.ZIP)); assertEquals(0L, PortData.needs(zip, PortData.files(zip))); assertEquals(0L, PortData.needs(zip, PortData.files(zip), 100))
+        // Changed since, at the same size: the page must not promise what the copy then refuses.
+        val f = PortData.files(zip).first().file; val then = f.lastModified()
+        f.setLastModified(then + 60_000); assertTrue(PortData.needs(zip, PortData.files(zip), 100) > 0); f.setLastModified(then)
+        assertEquals("a guess instead of packing", 115L, PortData.needs(PortData.Plan(src, to, PortData.Shape.ZIP), PortData.files(zip), 100))
         // What was copied before is not written again, a file that changed is.
         val again = PortData.Plan(src, to, PortData.Shape.FOLDER, record = File(tmp.root, "copied.json"))
         File(src, "b").writeBytes(ByteArray(300)); PortData.copy(again); assertEquals(0L, PortData.needs(again, PortData.files(again)))
@@ -900,6 +904,11 @@ class PortsTest {
             assertTrue(PortData.oneRoom(src, far) { one }); assertFalse(PortData.oneRoom(src, far) { if (it == far) two else one })
             assertFalse("two cards, however alike", PortData.oneRoom(src, far) { null })
         }
+        // The page: 60 of which 40 are there already, with 30 free. A copy that is done, or a move that needs nothing, asks for no room.
+        val gb = 1L shl 30
+        assertEquals("On disk: 60 GB · 10 GB free afterwards", room(null, 60 * gb, 30 * gb, need = 20 * gb, back = 40 * gb))
+        assertEquals("On disk: 60 GB · 1 MB free afterwards", room(null, 60 * gb, 0, need = 0, back = 60 * gb))
+        assertEquals("On disk: 60 GB · Not enough space", room(null, 60 * gb, 30 * gb))
         val both = com.directgames.stores.Offer("1", 100, 40, emptyList(), listOf(com.directgames.stores.Part("a", "A", 10, true, 5), com.directgames.stores.Part("b", "B", 20, true, 9)), listOf(com.directgames.stores.Shared(setOf("a", "b"), 6, 4)))
         assertEquals(124L to 50L, both.disk() to both.net()); assertEquals(110L to 45L, both.disk(setOf("a")) to both.net(setOf("a")))
         val offer = com.directgames.stores.Offer("1", 100, 40, emptyList(), listOf(com.directgames.stores.Part("a", "A", 10, true, 5), com.directgames.stores.Part("b", "B", 20, false, 9)))

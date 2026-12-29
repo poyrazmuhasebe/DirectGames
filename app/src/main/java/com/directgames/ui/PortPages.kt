@@ -340,6 +340,8 @@ private class Fill(val port: PortCatalog.Port, val need: PortCatalog.DataNeed?) 
     val target: File? get() = when (to) { To.APP -> own; To.NEW, To.ZIP -> staging; To.OTHER -> other }
     val says get() = if (shape == PortData.Shape.ZIP) staging.path + ".zip" else target?.path
     private val dir get() = when (val f = from) { is From.Here -> f.copy.folder; is From.Folder -> f.dir; else -> null }
+    /** What the copy starts from. */
+    private val source get() = dir?.let { if (to == To.APP) inner ?: it else it }
     val ready get() = target != null && (dir != null || from is From.Shop && offer != null)
     val word: String get() = Words.of(if (from is From.Shop) "Download" else if (move && moves) "Move files" else "Copy files") + ((if (from is From.Shop) offer?.net()?.let { Words.of(size(it)) } else null) ?: said(to)).let { if (it != null) " · $it" else "" }
     /** The size at [t], an archive's with "about". */
@@ -351,7 +353,7 @@ private class Fill(val port: PortCatalog.Port, val need: PortCatalog.DataNeed?) 
         val t = target ?: return
         when (val f = from) {
             is From.Shop -> Ports.download(port, need, f.owned, offer ?: return, os, branch ?: "public", t)
-            else -> Ports.copy(port, need, dir?.let { if (to == To.APP) inner ?: it else it } ?: return, t, shape, if (only) named else emptyList(), move && moves)
+            else -> Ports.copy(port, need, source ?: return, t, shape, if (only) named else emptyList(), move && moves)
         }
     }
 
@@ -394,11 +396,16 @@ private class Fill(val port: PortCatalog.Port, val need: PortCatalog.DataNeed?) 
         val b = bytes(to) ?: return
         val at = target ?: return
         val zip = shape == PortData.Shape.ZIP
-        val source = dir.takeIf { move && moves }
+        val (source, moved, some) = Triple(source, move && moves, if (only) named else emptyList())
+        val whole = folder ?: b
+        val (free, stays, left) = looked(at, b, whole, zip, Ports.jobs.size, source, moved, some) {
+            // A copy that was stopped needs only the room for what is still to come.
+            val left = source?.let { s -> runCatching { Ports.plan(port, need, s, at, shape, some, moved).let { PortData.needs(it, PortData.files(it), b.takeIf { zip }) } }.getOrNull() }
+            Triple(Downloads.free(at), moved && source != null && PortData.oneRoom(source, at), left ?: if (zip) PortData.spare(b, whole) else b)
+        } ?: return
         // What is moved within one storage takes no more there than it does now, and as an archive what it was is free again.
-        val (free, stays) = looked(at, b, Ports.jobs.size, source) { Downloads.free(at) to (source != null && PortData.oneRoom(source, at)) } ?: return
-        if (zip) Room(null, b, free, true, PortData.spare(b, folder ?: b), if (stays) folder ?: 0 else 0)
-        else if (!stays) Room(if (from is From.Shop) offer?.net() else null, b, free)
+        if (zip) Room(null, b, free, true, left, (if (left == 0L) b else 0) + if (stays) whole else 0)
+        else if (!stays) Room(if (from is From.Shop) offer?.net() else null, b, free, need = left, back = b - left)
     }
 }
 
