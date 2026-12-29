@@ -257,6 +257,27 @@ class MenuTest {
         pads.close()
     }
 
+    /** A game that looks for a controller only once, at its start, would miss one that comes with the first touch. */
+    @Test fun `the buttons on the screen are a controller before they are touched`() {
+        com.directgames.core.Paths.init(ApplicationProvider.getApplicationContext<android.app.Application>().apply { applicationInfo.nativeLibraryDir = "/tmp" })
+        val told = ArrayList<String>()
+        fun pads() = com.directgames.play.Pads(ApplicationProvider.getApplicationContext(), object : com.directgames.play.Pads.Way {
+            override fun open(n: Int) { told += "open $n" }
+            override fun tell(n: Int, buttons: Int, lx: Float, ly: Float, rx: Float, ry: Float, l2: Float, r2: Float, directions: Int) { told += "$n: $buttons" }
+            override fun close(n: Int, opened: Boolean) {}
+        })
+        pads().apply { connect(); assertEquals("nothing to play with", emptyList<String>(), told); close() }
+        pads().apply {
+            connect(first = true); assertEquals(listOf("open 0", "0: 0"), told)
+            screen(com.directgames.play.PadState().also { it.buttons = 1 }); assertEquals("the same controller", listOf("open 0", "0: 0", "0: 1"), told)
+            screen(null); assertEquals("let go, still there", "0: 0", told.last()); close()
+        }
+        val wanted = com.directgames.play.OnScreen.Companion::wanted
+        assertTrue(wanted("auto", false) { false }); assertTrue(!wanted("auto", true) { false }); assertTrue(!wanted("auto", false) { true })
+        assertTrue(wanted("on", true) { true }); assertTrue(!wanted("off", false) { false })
+        assertTrue(com.directgames.play.Layout.of(null).pad)
+    }
+
     /** For all games and for one alone; seen in the line, and still there when read again. */
     @Test fun `the opacity of the buttons stays as chosen`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()

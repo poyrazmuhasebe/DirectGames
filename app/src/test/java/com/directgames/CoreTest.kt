@@ -520,6 +520,13 @@ class CoreTest {
         File(stub.parentFile, "Stub/Binaries/Win64").mkdirs()
         File(stub.parentFile, "Stub/Binaries/Win64/Stub-Shipping.exe").writeBytes(program("xapofx1_5.dll"))
         assertEquals(setOf(WindowsPart.XAUDIO), WindowsPart.needed(stub) { false })
+        // A launcher with Qt 6 (Albion Online): Wine has the name, but nothing behind it. A copy of its own is enough.
+        val qt = File(temp.newFolder("launcher"), "Launcher.exe").apply { writeBytes(program("Qt6Core.dll")) }
+        File(qt.parentFile, "Qt6Core.dll").writeBytes(program("icuuc.dll", "KERNEL32.dll"))
+        assertEquals(setOf(WindowsPart.ICU), WindowsPart.needed(qt) { true })
+        File(qt.parentFile, "icuuc.dll").writeBytes(program()); assertEquals(emptySet<WindowsPart>(), WindowsPart.needed(qt) { true })
+        val log = "0190:err:module:loader_init \"icuuc.dll\" failed to initialize, aborting\n"
+        assertEquals("The game needs ICU\nOptions > Windows components > ICU", Runner.why(log, null)); assertFalse(WindowsPart.noIcu.containsMatchIn("failed to initialize"))
     }
 
     @Test fun `community lists give only what can work`() {

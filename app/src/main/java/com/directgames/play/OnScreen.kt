@@ -32,6 +32,9 @@ class OnScreen(context: Context, private val send: (PadState) -> Unit, private v
     companion object {
         /** On the bare desktop the buttons would lie over its icons; a game started there needs them like any other. */
         fun fits(desktop: Boolean, drawing: Boolean) = !desktop || drawing
+
+        /** By the user's [choice]; without one, when there is nothing else to play with. */
+        fun wanted(choice: String, controller: Boolean, mouseAndKeys: () -> Boolean) = when (choice) { "on" -> true; "off" -> false; else -> !controller && !mouseAndKeys() }
     }
 
     private val dp = resources.displayMetrics.density

@@ -256,7 +256,8 @@ class GameActivity : ComponentActivity() {
                 put("\n== What the game was handed")
                 PadTrace(::put)
             }
-            ui.post { pads = Pads(this, trace = trace, keys = PadKeys.ToGame { if (inGame) keyboard() }).apply { connect(first = r.asksSteam) } }
+            // The buttons on the screen are there before the game is, too: some games look for a controller only once, at their start.
+            ui.post { pads = Pads(this, trace = trace, keys = PadKeys.ToGame { if (inGame) keyboard() }).apply { connect(first = r.asksSteam || buttons.layout.pad && touchButtons()) } }
             if (ending) r.stop()
             // Wine's desktop stays open when the game is gone, so the game itself is watched.
             var quiet = 0
@@ -603,12 +604,10 @@ class GameActivity : ComponentActivity() {
     /** Something draws; on the desktop that is a game started there. */
     private var drawing = false
 
+    private fun touchButtons() = OnScreen.wanted(Handling.now.touchButtons, InputDevice.getDeviceIds().any { Pads.isPad(InputDevice.getDevice(it)) }) { hasMouse() && hasKeys() }
+
     private fun showButtons() {
-        val want = !loading && !paused && problem == null && tuner == null && (arranging || !menu && OnScreen.fits(desktop, drawing)) && when (Handling.now.touchButtons) {
-            "on" -> true
-            "off" -> false
-            else -> InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) } && !(hasMouse() && hasKeys())
-        }
+        val want = !loading && !paused && problem == null && tuner == null && (arranging || !menu && OnScreen.fits(desktop, drawing)) && touchButtons()
         if (want != (buttons.visibility == View.VISIBLE)) {
             if (!want) buttons.release()
             buttons.visibility = if (want) View.VISIBLE else View.GONE

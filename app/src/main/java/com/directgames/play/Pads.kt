@@ -172,6 +172,7 @@ class Pads(private val context: Context, private val way: Way = Direct, private 
     /**
      * [first]: the first place counts as plugged in from the start, whoever plays on it later. Steam's client gives
      * a game its controller layout once, before the game is there; a controller that comes after that gets none.
+     * Other games look for controllers only when they start (Ys X: Proud Nordics).
      */
     @Synchronized fun connect(first: Boolean = false) {
         for (id in InputDevice.getDeviceIds()) if (isPad(InputDevice.getDevice(id))) place(id)

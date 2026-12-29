@@ -136,7 +136,7 @@ class Runner private constructor(private val process: Process, private val env: 
     fun missing(): WindowsPart? {
         val text = runCatching { log.readText() }.getOrDefault("")
         return Regex("import_dll Library (\\S+) \\(which is needed by").findAll(text).firstNotNullOfOrNull { WindowsPart.bringing(it.groupValues[1]) }
-            ?: WindowsPart.DOTNET.takeIf { NO_DOTNET in text }
+            ?: WindowsPart.DOTNET.takeIf { NO_DOTNET in text } ?: WindowsPart.ICU.takeIf { WindowsPart.noIcu in text }
     }
 
     /** What the log says about a start that failed, in plain words. */
@@ -493,6 +493,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 return "The game needs ${if (WindowsPart.bringing(dll) == WindowsPart.DOTNET) ".NET" else dll}" + (WindowsPart.bringing(dll)?.let { p -> "\nOptions > Windows components > ${p.title}" } ?: "\nOptions > Run installer")
             }
             if (NO_DOTNET in text) return "The game needs .NET\nOptions > Windows components > ${WindowsPart.DOTNET.title}"
+            if (WindowsPart.noIcu in text) return "The game needs ${WindowsPart.ICU.title}\nOptions > Windows components > ${WindowsPart.ICU.title}"
             // Setting up Windows, which ran before the game with a server of its own, needs no screen.
             if ("app does not answer" in text.substringAfterLast("up and running.")) return "The screen did not answer"
             if ("driver refuses" in text) return "The graphics driver refused to start"
