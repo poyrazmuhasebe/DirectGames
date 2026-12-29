@@ -47,14 +47,14 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-/** Everything about playing by touch and with a controller; in a [game] its layout may be its own. [version] redraws what is no state. [keys]: a controller's buttons can be keys there. */
+/** Everything about playing by touch and with a controller; in a [game] its layout may be its own. [version] redraws what is no state. [keys]: it knows keys and a mouse. */
 @Composable
 fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, changed: () -> Unit, redraw: () -> Unit, onEdit: () -> Unit, onMeasure: (() -> Unit)? = null, keys: Boolean = true, onPick: (String?) -> Unit) = version.let {
     ShownPick(how, changed)
     LayoutLines(layout, game, onEdit) { onPick(it); changed() }
     LooksPicks(how, changed, redraw)
     Pick("Touch", listOf(Option("Direct", false), Option("Touchpad", true)), how.touchpad) { how.touchpad = it; changed() }
-    if (SecondScreen.of(LocalContext.current) != null) Pick("Second screen", listOf(Option("Off", SecondScreen.OFF), Option("Touchpad", SecondScreen.TOUCHPAD)), how.secondScreen) { how.secondScreen = it; changed() }
+    if (keys && SecondScreen.of(LocalContext.current) != null) Pick("Second screen", listOf(Option("Off", SecondScreen.OFF), Option("Touchpad", SecondScreen.TOUCHPAD)), how.secondScreen) { how.secondScreen = it; changed() }
     Line("Keyboard in text boxes", onOff(how.autoKeyboard)) { how.autoKeyboard = !how.autoKeyboard; changed() }
     Pick("Pointer speed", percents(60, 90, 120, 160, 200), how.pointerSpeed) { how.pointerSpeed = it; changed() }
     RealPadLines(how, true, changed, onMeasure, keys)

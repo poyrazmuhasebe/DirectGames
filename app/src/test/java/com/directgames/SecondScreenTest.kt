@@ -107,6 +107,14 @@ class SecondScreenTest {
         val said = SecondScreen.said(app); assertTrue(said, "\n$real: " in said && "$same: called like the first" in said && "Lower" !in said && "Touchpad on: $real" in said)
     }
 
+    @Test fun `a television that is plugged in later does not take the touchpad over`() {
+        val dm = app.getSystemService(android.hardware.display.DisplayManager::class.java)
+        val lower = attach(); shadowOf(dm.getDisplay(lower)).setName(dm.getDisplay(Display.DEFAULT_DISPLAY).name); look(); val p = pad()!!
+        val tv = attach(); shadowOf(dm.getDisplay(tv)).setName("Television"); look(); assertTrue("the same one", pad() === p)
+        look(there = false); look(); assertEquals("also after a pause", lower, pad()!!.display.displayId)
+        ShadowDisplayManager.removeDisplay(lower); ShadowLooper.idleMainLooper(); look(); assertEquals("nothing else is left", tv, pad()!!.display.displayId)
+    }
+
     @Test fun `a game has its own choice`() {
         val g = Library.add(File(app.filesDir, "two.exe"), "Two")
         Settings.secondScreen = "off"; attach()

@@ -224,7 +224,8 @@ class MenuTest {
         com.directgames.core.Paths.init(app.apply { applicationInfo.nativeLibraryDir = "/tmp" })
         val how = com.directgames.core.Handling.app
         var version by mutableIntStateOf(0)
-        open { ControlLines(how, null, true, version, { version++ }, {}, {}, {}) {} }
+        var keys by mutableStateOf(true)
+        open { ControlLines(how, null, true, version, { version++ }, {}, {}, {}, keys = keys) {} }
         rule.onAllNodesWithText("Second screen").assertCountEquals(0)
         val id = org.robolectric.shadows.ShadowDisplayManager.addDisplay("w400dp-h400dp-xhdpi")
         shadowOf(app.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(id)).setFlags(android.view.Display.FLAG_PRESENTATION)
@@ -233,6 +234,7 @@ class MenuTest {
         line("Off"); rule.onNodeWithText("Second screen").performScrollTo().performClick(); rule.waitForIdle(); shot("second-screen")
         rule.onNode(hasTextExactly("Touchpad") and hasClickAction()).performScrollTo().performClick(); rule.waitForIdle()
         line("Touchpad"); assertEquals("touchpad", com.directgames.core.Settings.secondScreen)
+        keys = false; rule.waitForIdle(); rule.onAllNodesWithText("Second screen").assertCountEquals(0)
         com.directgames.core.Settings.secondScreen = "off"
     }
 

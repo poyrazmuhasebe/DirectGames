@@ -43,15 +43,18 @@ class SecondScreen(private val home: ComponentActivity, send: (flags: Int, x: Fl
     fun look(there: Boolean, works: Boolean) {
         if (this.works && !works) finger.cancel()
         this.works = works
-        val on = if (there && Handling.now.secondScreen == TOUCHPAD) of(home) else null
+        val on = if (there && Handling.now.secondScreen == TOUCHPAD) of(home, last) else null
         if (pad?.isShowing == true && pad?.display?.displayId == on?.displayId) return
         hide()
         if (on == null) { refusedAt = 0L; return }
         val now = SystemClock.uptimeMillis()
         if (refusedAt != 0L && now - refusedAt < 3000) return
         // A display can go at any moment, and some take no windows of others.
-        runCatching { Pad(on).also { it.show() } }.onSuccess { pad = it; refusedAt = 0L }.onFailure { refusedAt = now; android.util.Log.w("DirectGames", "second screen", it) }
+        runCatching { Pad(on).also { it.show() } }.onSuccess { pad = it; last = on.displayId; refusedAt = 0L }.onFailure { refusedAt = now; android.util.Log.w("DirectGames", "second screen", it) }
     }
+
+    /** The display the touchpad was on: a television that comes later does not take it over. */
+    private var last: Int? = null
 
     /** When a display did not take our window: it may be waking up, but is not asked ten times a second. */
     private var refusedAt = 0L
@@ -89,13 +92,13 @@ class SecondScreen(private val home: ComponentActivity, send: (flags: Int, x: Fl
 
         /**
          * A display beside the one [c] is on that takes windows of apps. Some devices with one display (Odin 2)
-         * always have a second that nobody sees, called like the first: such a one only if there is no other.
+         * always have a second that nobody sees, called like the first: such a one only if there is no other. [before]: the one that is used already stays.
          */
-        fun of(c: Context): Display? {
+        fun of(c: Context, before: Int? = null): Display? {
             val here = runCatching { c.display?.displayId }.getOrNull() ?: Display.DEFAULT_DISPLAY
             val all = c.getSystemService(DisplayManager::class.java).displays
             val first = all.firstOrNull { it.displayId == Display.DEFAULT_DISPLAY }?.name
-            return all.filter { it.displayId != here && it.isValid && it.state == Display.STATE_ON && it.flags and Display.FLAG_PRESENTATION != 0 && it.flags and Display.FLAG_PRIVATE == 0 }.minByOrNull { if (it.name == first) 1 else 0 }
+            return all.filter { it.displayId != here && it.isValid && it.state == Display.STATE_ON && it.flags and Display.FLAG_PRESENTATION != 0 && it.flags and Display.FLAG_PRIVATE == 0 }.minByOrNull { if (it.displayId == before) 0 else if (it.name == first) 2 else 1 }
         }
 
         /** All displays as Android tells of them, for the logs; without their names, a television's may be its owner's. */
