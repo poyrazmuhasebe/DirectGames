@@ -11,6 +11,8 @@ object Retro {
     @JvmStatic external fun run(core: String, game: String, system: String, saves: String, name: String, options: String, driver: String, draws: Int, language: Int, latency: Int, pad: Int): String?
     @JvmStatic external fun stop()
     @JvmStatic external fun surface(s: Surface?)
+    /** Where the lower half of the picture goes while [SPLIT] is on. */
+    @JvmStatic external fun other(s: Surface?)
     @JvmStatic external fun pad(port: Int, buttons: Int, lx: Float, ly: Float, rx: Float, ry: Float, l2: Float, r2: Float)
     @JvmStatic external fun pointer(x: Float, y: Float, down: Boolean)
     @JvmStatic external fun mouse(x: Float, y: Float, buttons: Int)
@@ -26,7 +28,7 @@ object Retro {
     @JvmStatic external fun log(file: String)
 
     const val PAUSE = 1; const val RESUME = 2; const val RESET = 3; const val SPEED = 4; const val SAVE = 5; const val LOAD = 6; const val DISC = 7; const val LOOK = 8
-    const val VOLUME = 9; const val SHOT = 10; const val DEVICE = 11; const val CHEATS = 12; const val KEEP = 13; const val LATENCY = 14; const val ONCE = 15
+    const val VOLUME = 9; const val SHOT = 10; const val DEVICE = 11; const val CHEATS = 12; const val KEEP = 13; const val LATENCY = 14; const val ONCE = 15; const val SPLIT = 16
 
     /** Waits for an order; false when it failed or took too long. */
     fun done(what: Int, number: Float = 0f, text: String = "", patience: Long = 8000): Boolean {

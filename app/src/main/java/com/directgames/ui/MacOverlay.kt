@@ -76,6 +76,7 @@ fun MacDoor(a: MacActivity) = AppTheme {
 fun MacOverlay(a: MacScreen) = AppTheme {
     Box(Modifier.fillMaxSize()) {
         val game = a.game
+        if (a.second.open && a.second.swapped && !a.asks) SecondPanel(a)
         if (a.loading || a.leaving) {
             DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }
             Middle(game) {
@@ -93,56 +94,43 @@ fun MacOverlay(a: MacScreen) = AppTheme {
             DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }
             TextSheet(q.title.ifEmpty { game?.name ?: "" }, q.text, { TextPrompts.answer(q, if (q.buttons.size > 1) 1 else 0, q.text) }) { t -> TextPrompts.answer(q, 0, t) }
         }
-        if (a.menu && game != null) {
-            Box(Modifier.fillMaxSize().background(Color(0x88000000)))
-            DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }
-            val names = listOf("Game", "Frames", "Picture", "HUD", "Controls")
-            var tab by remember { mutableIntStateOf(Settings.menuTab.coerceIn(names.indices)) }
-            fun go(to: Int) { tab = to; Settings.menuTab = to; a.picks.open = null }
-            // As in GameOverlay.
-            var version by remember { mutableIntStateOf(0) }
-            val list = remember { FocusRequester() }
-            val look = game.look
-            var picking by remember { mutableStateOf(false) }
-            if (picking) FilePicker("Lossless.dll", { picking = false }, folder = false, accept = { it.extension.equals("dll", true) }) { f -> picking = false; a.lossless(f) { it?.let { w -> Toast.makeText(a, w, Toast.LENGTH_LONG).show() } } }
-            FocusFirst(list, tab to a.lost, a.lines[tab].focus)
-            Column(
-                Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp).widthIn(max = 470.dp).fillMaxWidth()
-                    .onPreviewKeyEvent { e -> val step = shoulder(e); if (step != 0 && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) go((tab + step + names.size) % names.size); step != 0 }
-                    .onFocusChanged { a.selected = it.hasFocus }
-                    .background(Color(0xF2121828), RoundedCornerShape(24.dp)).glass(RoundedCornerShape(24.dp), 0.6f).padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(game.name, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.size(48.dp).choice(RoundedCornerShape(50)) { a.close() }, contentAlignment = Alignment.Center) { Text("✕", color = Color.White) }
+        if (a.menu && !a.second.open) MacMenu(a, overGame(), beside = false)
+    }
+}
+
+/** The menu of a Mac game. */
+@Composable
+fun MacMenu(a: MacScreen, modifier: Modifier, beside: Boolean) {
+    val game = a.game ?: return
+    val names = listOf("Game", "Frames", "Picture", "HUD", "Controls")
+    var tab by remember { mutableIntStateOf(Settings.menuTab.coerceIn(names.indices)) }
+    // As in GameOverlay.
+    var version by remember { mutableIntStateOf(0) }
+    val look = game.look
+    var picking by remember { mutableStateOf(false) }
+    if (picking) FilePicker("Lossless.dll", { picking = false }, folder = false, accept = { it.extension.equals("dll", true) }) { f -> picking = false; a.lossless(f) { it?.let { w -> Toast.makeText(a, w, Toast.LENGTH_LONG).show() } } }
+    MenuFrame(a, game.name, names, tab, { tab = it; Settings.menuTab = it; a.picks.open = null }, modifier, beside) {
+        version.let {
+            when (tab) {
+                0 -> {
+                    if (a.menu) Line("Resume") { a.close() }
+                    Line("Keyboard") { a.keyboard() }
+                    SecondLines(a)
+                    Line("Quit game", warn = true) { a.quit() }
                 }
-                TabRow(names, tab, keys = 1) { go(it) }
-                key(tab) {
-                    CompositionLocalProvider(LocalPicks provides a.picks, LocalLines provides a.lines[tab]) {
-                        Lines(a.places[tab], Modifier.weight(1f, fill = false).focusRequester(list).focusRestorer().focusGroup()) {
-                            version.let {
-                                when (tab) {
-                                    0 -> {
-                                        Line("Resume") { a.close() }
-                                        Line("Keyboard") { a.keyboard() }
-                                        Line("Quit game", warn = true) { a.quit() }
-                                    }
-                                    1 -> {
-                                        LimitPick(a.limit, null, look, game.hz, a.rates) { a.choose(it ?: 0) }
-                                        MadeLines(look, a.adding, { picking = true }) { a.look(it) }
-                                        RefreshPick(game.hz, a.rates) { a.hz(it) }
-                                    }
-                                    2 -> PictureLines(game.shape, look, { a.shape(it) }) { a.look(it) }
-                                    3 -> HudLines(a.hudSize, { a.chooseHud(it) }) { a.redrawHud(); version++ }
-                                    else -> {
-                                        MacPadPick(Handling.now) { version++ }
-                                        ControlLines(Handling.now, a.layout, true, version, { version++ }, { a.redrawButtons() }, { a.editLayout() }) { a.layout(it) }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                1 -> {
+                    LimitPick(a.limit, null, look, game.hz, a.rates) { a.choose(it ?: 0) }
+                    MadeLines(look, a.adding, { picking = true }) { a.look(it) }
+                    RefreshPick(game.hz, a.rates) { a.hz(it) }
+                }
+                2 -> {
+                    SizeLine(game) { a.size(it) }
+                    PictureLines(game.shape, look, { a.shape(it) }) { a.look(it) }
+                }
+                3 -> HudLines(a.hudSize, { a.chooseHud(it) }) { a.redrawHud(); version++ }
+                else -> {
+                    MacPadPick(Handling.now) { version++ }
+                    ControlLines(Handling.now, a.layout, true, version, { version++ }, { a.redrawButtons() }, { a.editLayout() }) { a.layout(it) }
                 }
             }
         }

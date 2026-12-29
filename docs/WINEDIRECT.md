@@ -1,6 +1,6 @@
 # WineDirect
 
-WineDirect is the part of DirectGames that lets Windows programs show themselves on an Android phone without a Linux desktop system in between. This page explains what that means, how it works, and how it came to be. It describes version 0.8.0.
+WineDirect is the part of DirectGames that lets Windows programs show themselves on an Android phone without a Linux desktop system in between. This page explains what that means, how it works, and how it came to be. It describes version 0.8.0. Where the whole app comes from, and what in it is by others, is told in [Where DirectGames comes from](ORIGINS.md).
 
 ## In one minute
 
@@ -107,7 +107,7 @@ The idea of handing a game's buffers straight to Android's display was not new. 
 2. Write a display driver of our own for Wine, so that nothing else is needed.
 3. Do the first now and the second later, inside Bannerlator.
 
-The second was picked, in a new app. It is more work at the start, but has the fewest parts afterwards. The code was written new for it. None of DisplayX's code is used.
+The second was picked, in a new app. It is more work at the start, but has the fewest parts afterwards. The code was written new for it. None of DisplayX's code is used. The dates and changes are in [Where DirectGames comes from](ORIGINS.md).
 
 First came the risky questions: does Wine run in a plain Android process with only a handful of helper libraries, and can the graphics driver be opened there? Both worked. The driver, the messages, the Vulkan part and the screen engine followed, and on the same day at 1:37 PM the first game, DiRT Showdown, ran on an AYN Odin 3 Portal at about 118 pictures a second, with no X11 and no Wayland.
 

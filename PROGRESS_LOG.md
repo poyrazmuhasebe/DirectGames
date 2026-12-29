@@ -2,6 +2,83 @@
 
 Versions: the owner started the count again on 2026-12-23, 9:09 PM EST. After 0.8.3 comes 0.0.1, then 0.0.2, 0.0.3 and so on, one step each time. Android's version code stays at 23 for all of them until a stable release (owner, 9:10 PM EST); it must never go below 23, or the phone refuses the update.
 
+## 2026-12-29 4:20 PM EST — Nintendo DS on two displays, 4:3 and 16:9 in the menu (main)
+- Owner, 3:58 PM: "merge and make ds"; 4:07 PM: an aspect ratio in the in-game menu, as in portrait.
+- native/retro: a second window (`Retro.other`) and the order SPLIT: the engine goes on drawing both screens as one tall picture, and each window gets its half. Only the first window waits for its display. Upscaling and frame generation count for the upper screen.
+- RetroScreen `share()`: while the other screen shows the page "DS" (the first one for this console, kept with it) the engine is told to put both screens one above the other without a gap, whatever the user has chosen for one display; that comes back afterwards. The lower screen takes the finger as the stylus. On a built-in second screen the lower one lies there; on an attachment or a television the upper one does; swapping turns that round and is remembered for the DS alone. melonDS DS and DeSmuME.
+- Shown on two hidden displays (Odin, Mario Kart DS): race and map, a touch on the lower screen, numbers and back, swapped both ways, 59.8 FPS.
+- Shape has 4:3 and 16:9 for PC and Mac games: the view takes that shape and the picture fills it, at once and in every game, a little stretched. Undistorted comes from Picture size, which is in the menu now, too, and counts from the next start.
+- Owner on the Odin (212b8a23): DiRT upright in 4:3 "works fine" (4:34 PM), a DS game "works right" (4:35 PM). Merged then, backup main-before-ds-two.
+- Owed: DeSmuME on two displays, a real Duo or Thor.
+
+## 2026-12-29 3:50 PM EST — The second screen everywhere, PC games in portrait, 4:3 handhelds (main)
+- Owner, 3:22 PM: old consoles, Mac games and streams on the second screen as well, and PC games in portrait.
+- play/PlayScreen.kt: the base of all four screens with a running game (second screen, HUD, whose keys they are, the display's modes). ui: `Beside` is what the other screen asks of a game, `MenuFrame` the one frame of all menus. Old consoles: the first switch is the speed instead of the frame limit. On a television the buttons on the screen stay away, nobody can touch them there.
+- PC games upright (Options > Picture > Orientation, Settings > Game orientation, or in the running game): the picture at the top, below it a whole controller (retro/Upright.kt, `pc`) or a touchpad with mouse buttons, six keys and the way to the phone's keyboard (play/Controls.kt, `keysUp`); a button there goes back to the controller. Own layout and HUD place upright are kept apart from the wide ones. Mock-ups: owner, 3:00 PM ("all 3").
+- "Recommended" picture size: 1024x768 instead of 1280x720 upright and on displays about as high as wide (below 1.42:1): Retroid Pocket Classic 1240x1080, Anbernic RG 406V 960x720, RG 477V 1280x960, AYANEO Pocket Vert 1600x1440. Those have their buttons below the display and show pictures across; portrait is not for them.
+- Shown on hidden displays (Odin: upright 720x1280, 4:3 960x720, Super Mario World on two; Red Magic: DEFCON for Mac on two): both kinds of buttons, the switch between them, the pointer, the menu below the picture, swapping, a screen taken away while the game is on it. All 60 FPS as before.
+- Owed: a stream on two screens, a phone turned by hand (Auto), a real 4:3 handheld, the layout editor upright. Next: Nintendo DS on both screens.
+
+## 2026-12-29 3:15 PM EST — A second screen: AYN Thor, Retroid Pocket Duo, the attachment for handhelds (main)
+- Why: owner, 2:09 and 2:19 PM: six mock-ups ("I want it all but yes 1 and 2 for starters"), and it has to work with Retroid's screen attachment, too.
+- play/SecondScreen.kt: a window on the other display that never takes the keys, so the controller stays with the game. Everything of the game's picture (`stage`: surface, buttons, HUD) goes over as a whole when the two are swapped, also while the game runs. ui/SecondPanel.kt: the numbers with four quick switches (a long touch opens the menu there), the menu, swap, and dark until touched. The controller's menu button opens the menu on that screen; keys are handed over.
+- Which screen: one that is built in, or an external one while an external touch panel is connected (the attachment is that to Android). A television goes on mirroring unless Game > Second screen is "On". Swapped is remembered separately for a built-in and a plugged-in one. A screen that comes or goes in a running game is noticed; the game comes back to the first one.
+- A sheet cannot have a window of its own on such a screen (Android refuses it); there it lies inside the panel (`Floor` in ui/Glass.kt).
+- Shown on two hidden displays of the Red Magic with the test program: numbers, menu by touch and by keys, a sheet, swapping, taking the screen away and bringing it back. First pictures: the HUD hung over the edge of the smaller screen; fixed.
+- Owner, 3:19 PM: "it all works" (227900d0, Odin on his TV; seen in his photos and video: DiRT Showdown, swapped, Rocket League played on the TV with the Odin's buttons, cable pulled, the game back on the Odin about a second later). Owner, 3:22 PM: merge. Backup main-before-second-screen.
+- Owed: a Duo, a Thor, the attachment itself. Not yet there: Retro, Mac games and streams on two screens; own buttons, touchpad and keyboard, library, Nintendo DS on both screens (mock-ups 3 to 6).
+
+## 2026-12-29 2:30 PM EST — Old consoles with the phone held upright (main)
+- Why: asked for by iamTooShaar (Discord, 1:28 PM), who thinks of a GameSir Pocket Taco, a controller on the lower half of an upright phone. Owner: yes, 2:06 PM.
+- Orientation (Auto, Landscape, Portrait; landscape as before without a choice) for a game or its console, in the menu (Picture) and in a console's settings. Upright the picture lies at the top under the camera, the buttons below it: only the console's own, under their names there (retro/Upright.kt; names from the engines' lists). Without buttons (a controller) nothing is kept free for them. An own layout, the buttons' and the HUD's place are kept apart from those for landscape. The menu lies at the bottom, the picture stays in view.
+- The screen starts as the app is held ("behind") and turns from there; fixed to landscape in the manifest it stayed letterboxed on a display that cannot turn.
+- Found on the way: with the buttons shown a finger on the picture went nowhere (`Touch` without a receiver), so the DS had no touch then, in landscape either. OnScreen.direct.
+- Shown on the Odin, hidden display of 720x1560 (cb492120, run 52594899916 green): Super Mario World (Start works, menu), New Super Mario Bros. DS (a touch on "Options" opens it), 60 pictures a second. With cfad6d02 (run 52595983952 green; the HUD lies below the picture where there is room): Tekken 3 upright with upscaling and WFG, turned to landscape from the menu in the middle of it, the game went on, no crash. The owner played it upright on the Odin (Super Mario World and a DS game, 2:38 PM): works; merged on his word, 2:55 PM. NOT tried: a phone turned by hand (Auto), a real controller, the layout editor upright.
+
+## 2026-12-29 1:56 PM EST — 0.8.2 RELEASED (Latest)
+- Tag v0.8.2 -> d4054ff0, release run 52590238998, app run 52589027966 (97b0ea41, version 42), 7 files, plain one 110,049,428 bytes. Text docs/releases/0.8.2.md. Backup main-before-0.8.2.
+- Next: portrait for old consoles (owner: after 0.8.2 or not, open), answer issue #20 and look at its Street Fighter IV log, testers' answers.
+
+## 2026-12-29 1:48 PM EST — 0.8.2 (owner, 1:45 PM: "push 0.8.2")
+- main 6f7219e5 with version 42 / 0.8.2 (97b0ea41), app run 52589027966. Its first try had one failed test, `ports to Android are found, explained and offered[tall]`: IllegalArgumentException at its last picture, HomeTest.kt:144. Only the version differs from a0857608, where it passed (run 52586605209), so the job was run again: green. OPEN: the test can fail by chance, find out why.
+- Release text docs/releases/0.8.2.md, README with four new pictures from the Odin (Retro shelf, a console's driver, buttons as keys, Share log).
+- Owed by testers: Dead by Daylight past "Steam offline" (Galaxy S25), a Xiaomi with chosen cores, Albion Online, a PlayStation 2 game with only sound.
+
+## 2026-12-29 1:40 PM EST — The list of games survives a reboot (#21 by poyrazmuhasebe, with repairs; feat/library-safe)
+- Why (#20): a device went off after a crash, and all added games were gone from the list. library.json was not forced onto the disk; an unreadable one counted as "no games", and the clean-up could then take the other games' Windows folders.
+- #21: synced before it takes the old one's place, a copy (.bak), and a mark (.lost) that stops the clean-up.
+- Shown on the Odin (a0857608, run 52586605209 green): library.json emptied by hand, the app shows all games out of the copy; after a game's start the list is whole again (20 of 20), no game folder touched. The reboot itself was not repeated.
+- Repaired on top, from the two reviews: one change at a time across the app's processes (library.json.lock; a Mac game has its own process), so its new error cannot end a Mac game; one wait for the disk instead of four (1-2 ms here); the message is one that is translated.
+
+## 2026-12-29 12:12 PM EST — Steam stays signed in when a game's starter ends (fix/steam-stays, not merged)
+- Why: Dead by Daylight on the S25 comes up now (60 fps, title), and says "Steam offline". His log: signed in at 11:53:23, DeadByDaylight.exe (Easy Anti-Cheat's starter) started at :30 and ended at :37 after it had started the real program, SteamLite signed out at :39 because the program it watches was gone.
+- SteamLite can already wait for more programs (WN_STEAM_LAUNCH_CHAIN, made for EA's app). It gets the names of the game's other programs, no installers and helpers; its throwing away of old EA licences is switched off with it.
+- For every Steam game with a starter, not only Easy Anti-Cheat.
+- Shown on the Odin with a test starter in Brawlhalla's place (put back, hash checked): 0.8.1 signs out while the second program runs; 331673fc (CI 52570685565 green) stays signed in and signs out about two seconds after it has ended. Owed: Dead by Daylight itself on the S25.
+
+## 2026-12-29 12:02 PM EST — "Share log" in the menu of each game (feat/share-log, not merged)
+- Why: testers zip the log folder by hand and send an old one. PC games had it only under Settings > Logs and on the page after a problem; Retro games have it in their menu.
+- Options > Game > Share log, above Uninstall, for PC and Mac games; it is there once the game has been started. Retro uses the same line now.
+
+## 2026-12-29 11:10 AM EST — DirectX files for ARM stay out of Wines made of PC programs (fix/arm-directx, not merged)
+- Why: the tester with the S25 (Dead by Daylight, Easy Anti-Cheat) had picked DXVK v3.2.1-gplasync-arm64ec-a7345f71 and VKD3D arm64ec-3.2-f5210c14. In the x86-64 Wine Steam's part ended the moment it loaded dxgi.dll ("invalid frame", 2 of 2 starts).
+- ARM64EC files say x86-64 of themselves. ExeInfo.arm() reads CHPEMetadataPointer in their load configuration; checked on both of his files and their PC versions.
+- Shown on the Odin with his two files: before, the same line in the log and the same end; after, Steam and Goose Goose Duck start.
+- Components.directX(): in a Wine made of PC programs the app's own DXVK/VKD3D comes instead; the log names what was not used.
+- The wait at Steam's start (fix/eac-network) is still to be shown on his phone.
+
+## 2026-12-29 10:55 AM EST — A phone that refuses the choice of cores starts the game all the same (fix/cores-refused, not merged)
+- Why: a POCO (Xiaomi 23122PCD1G, Adreno 710, Android 16, 0.8.0) with "Cores: 4–7": "taskset: failed to set pid 31683's affinity: Operation not permitted", ended after 1 s, a log of 69 bytes. The game was started through taskset, and that ends when it is refused, so Wine never ran.
+- Fix: Cores.before() asks for the cores first and starts the game either way. Tried on the Odin with a mask that is refused: starts on all cores; with a good one: only on those. Not tried on such a Xiaomi.
+- Until then: Cores > all of them.
+
+## 2026-12-29 10:10 AM EST — Steam games with Easy Anti-Cheat waited for ever on strict phones (fix/eac-network, not merged)
+- Why: Dead by Daylight on a Galaxy S25 (0.8.0): Steam's part starts, then nothing, 0 frames. The Odin does not show it, its Android does not enforce the rules.
+- Cause, shown on the Red Magic (enforcing) as an ordinary app: the Linux Wine still had the original nsiproxy.so. Android refuses if_nameindex() and glibc's getifaddrs() (both give their netlink socket an address), Wine's driver breaks down in the request, and whoever asked for the network cards waits for ever. The same as NecroDancer on 2026-12-25; that fix only went into the app's other Wines.
+- Built (6fe26ad4): native/fexlinux/addresses.c (asks without that address, card numbers on a network socket), wine/fixes.py in fexwine.yml (run 52546264276), the file as an asset, EasyAntiCheat.renew puts it into the fetched package. No new download.
+- Proof: small program with GetAdaptersAddresses, GetBestInterfaceEx, GetIfTable on the Red Magic: old file never returns, new one returns 2 of 2, same card address both times. App run 52546739711 green; on the Odin Steam and Goose Goose Duck start in this Wine with the new file.
+- Not proven: a whole Steam start on a strict phone (the Red Magic is signed out of Steam there). Next: the tester with the S25.
+
 ## 2026-12-29 9:28 AM EST — Pull requests #17, #18, #19 merged (main)
 - All by poyrazmuhasebe, read line by line, Claude's review "ready", owner: yes. #17: the arrow in Mac games shows when a stick or the gyro moves the pointer, "Buttons as keys" is gone from Retro. #18: a stopped copy counts only what is missing (the leftover of #9). #19: fixes for single games also by the Steam number the art finder knows (Arcanum, Far Cry 2 from GOG).
 - Tested together with this morning's Retro work before main. Backup main-before-pr17-19. NOT device-tested.

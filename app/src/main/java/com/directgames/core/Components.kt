@@ -66,6 +66,15 @@ object Components {
         return list(type).firstOrNull { it.name == name } ?: recommended(type, phoneDriver = phoneDriver)
     }
 
+    /** DirectX for a game in [wine]: a Wine made of PC programs cannot run files for ARM, so there it is our suggestion instead of those. */
+    fun directX(type: PartType, own: String?, wine: Part, phoneDriver: Boolean = !Phone.current.wantsTurnip): Part? =
+        chosen(type, own, phoneDriver)?.let { if (wine.kind.pc && forArm(it.dir)) recommended(type, phoneDriver = phoneDriver) else it }
+
+    /** For the log: what was picked but could not be used. */
+    fun insteadOf(type: PartType, own: String?, used: Part?): String = (own ?: Settings.part(type))?.takeIf { used != null && it != used.name && list(type).any { p -> p.name == it && forArm(p.dir) } }?.let { " (not $it: for ARM)" } ?: ""
+
+    internal fun forArm(part: File) = listOf("dxgi.dll", "d3d11.dll", "d3d9.dll", "d3d12.dll").any { ExeInfo.arm(File(part, "system32/$it")) }
+
     const val PHONE_DRIVER = "Phone's own"
     /** For DirectX 12: games are not to find it. */
     const val NONE = "None"

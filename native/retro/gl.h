@@ -81,7 +81,7 @@ class Gl {
     EGLDisplay display = EGL_NO_DISPLAY;
     EGLConfig config = nullptr;
     EGLContext own = EGL_NO_CONTEXT, theirs = EGL_NO_CONTEXT;
-    EGLSurface tiny = EGL_NO_SURFACE, theirTiny = EGL_NO_SURFACE, window = EGL_NO_SURFACE;
+    EGLSurface tiny = EGL_NO_SURFACE, theirTiny = EGL_NO_SURFACE, window = EGL_NO_SURFACE, other = EGL_NO_SURFACE;
     GLuint program = 0, vao = 0, soft = 0, softFrame = 0;
     GLint uPart = 0, uTurn = 0, uLook = 0, uSize = 0, uShown = 0;
     int softW = 0, softH = 0; GLenum softKind = 0;
@@ -107,9 +107,11 @@ public:
     // The engine's own frame buffer.
     GLuint frame = 0, colour = 0, depth = 0;
     int frameW = 0, frameH = 0;
-    int winW = 0, winH = 0;
+    int winW = 0, winH = 0, otherW = 0, otherH = 0;
     bool ready() const { return own != EGL_NO_CONTEXT; }
     bool shows() const { return window != EGL_NO_SURFACE; }
+    /** The second window: a console with two screens on a device with two. */
+    bool showsOther() const { return other != EGL_NO_SURFACE; }
 
     bool start() {
         display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
@@ -191,6 +193,22 @@ public:
         EGLint a = 0, b = 0; eglQuerySurface(display, window, EGL_WIDTH, &a); eglQuerySurface(display, window, EGL_HEIGHT, &b); winW = a; winH = b;
         mine();
     }
+    void showOther(ANativeWindow* w) {
+        eglMakeCurrent(display, tiny, tiny, own);
+        if (other != EGL_NO_SURFACE) { eglDestroySurface(display, other); other = EGL_NO_SURFACE; }
+        if (w) {
+            other = eglCreateWindowSurface(display, config, w, nullptr);
+            if (other == EGL_NO_SURFACE) say("second window: %x", eglGetError());
+            else {
+                EGLint a = 0, b = 0; eglQuerySurface(display, other, EGL_WIDTH, &a); eglQuerySurface(display, other, EGL_HEIGHT, &b); otherW = a; otherH = b;
+                // Only the first window keeps the time; waiting for two displays would halve it.
+                eglMakeCurrent(display, other, other, own); eglSwapInterval(display, 0);
+            }
+        }
+        mine();
+    }
+    void mineOther() { eglMakeCurrent(display, other, other, own); }
+    bool swapOther() { return other != EGL_NO_SURFACE && eglSwapBuffers(display, other); }
     void interval(int n) { if (window != EGL_NO_SURFACE) eglSwapInterval(display, n); }
 
     /** A picture from the processor. [kind]: 0 = 1555, 1 = 8888, 2 = 565. */
@@ -236,14 +254,16 @@ public:
         waitSync(display, s, 0); destroySync(display, s);
     }
 
-    /** Draws [w] x [h] of [t], which is [tw] x [th], onto what is bound. */
-    void draw(GLuint t, int w, int h, int tw, int th, bool upsideDown, int turn, int look, int toW, int toH) {
+    /** Draws [w] x [h] of [t], which is [tw] x [th], onto what is bound; [half]: only its upper (1) or lower (2) half. */
+    void draw(GLuint t, int w, int h, int tw, int th, bool upsideDown, int turn, int look, int toW, int toH, int half = 0) {
         glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE);
         glViewport(0, 0, toW, toH);
         glUseProgram(program); glBindVertexArray(vao); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, t);
         const float a = float(w) / tw, b = float(h) / th;
         // Windows count from below, pictures from above.
-        if (upsideDown) glUniform4f(uPart, 0, 0, a, b); else glUniform4f(uPart, 0, b, a, -b);
+        const float from = half == 2 ? 0.5f : 0.f, to = half == 1 ? 0.5f : 1.f;
+        if (upsideDown) glUniform4f(uPart, 0, (1 - to) * b, a, (to - from) * b); else glUniform4f(uPart, 0, to * b, a, (from - to) * b);
+        if (half) h /= 2;
         glUniform1i(uTurn, turn); glUniform1i(uLook, look);
         glUniform2f(uSize, turn & 1 ? h : w, turn & 1 ? w : h); glUniform2f(uShown, toW, toH);
         glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -311,7 +331,7 @@ public:
     void stop() {
         if (display == EGL_NO_DISPLAY) return;
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        for (EGLSurface* s : {&window, &tiny, &theirTiny}) if (*s != EGL_NO_SURFACE) { eglDestroySurface(display, *s); *s = EGL_NO_SURFACE; }
+        for (EGLSurface* s : {&window, &other, &tiny, &theirTiny}) if (*s != EGL_NO_SURFACE) { eglDestroySurface(display, *s); *s = EGL_NO_SURFACE; }
         for (EGLContext* c : {&theirs, &own}) if (*c != EGL_NO_CONTEXT) { eglDestroyContext(display, *c); *c = EGL_NO_CONTEXT; }
     }
 };

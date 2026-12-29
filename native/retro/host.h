@@ -19,13 +19,15 @@ std::string run(const Start& s);
 void stop();
 /** Null takes it away; returns when nothing draws into the old one any more. */
 void window(ANativeWindow* w);
+/** Where the lower half of the picture goes while SPLIT is on; the first window then gets the upper one. */
+void other(ANativeWindow* w);
 void pad(int port, int buttons, float lx, float ly, float rx, float ry, float l2, float r2);
 /** A finger on the picture, both from 0 to 1. */
 void pointer(float x, float y, bool down);
 void mouse(float dx, float dy, int buttons);
 void key(int code, int letter, bool down);
 void set(const std::string& key, const std::string& value);
-enum Order { PAUSE = 1, RESUME, RESET, SPEED, SAVE, LOAD, DISC, LOOK, VOLUME, SHOT, DEVICE, CHEATS, KEEP, LATENCY, /** Only pictures that are new, for who makes others in between. */ ONCE };
+enum Order { PAUSE = 1, RESUME, RESET, SPEED, SAVE, LOAD, DISC, LOOK, VOLUME, SHOT, DEVICE, CHEATS, KEEP, LATENCY, /** Only pictures that are new, for who makes others in between. */ ONCE, SPLIT };
 /** Done between two pictures; [done] of `order` counts up afterwards. */
 int order(int what, float number, const std::string& text);
 /** 1 = done, -1 = failed, 0 = still to come. */

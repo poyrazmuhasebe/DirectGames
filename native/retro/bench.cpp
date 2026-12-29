@@ -15,10 +15,10 @@
 int main(int n, char** a) {
     if (n < 7) return 2;
     host::Start s; s.core = a[1]; s.game = a[2]; s.system = a[3]; s.saves = a[4]; const std::string out = a[5]; const double seconds = atof(a[6]); s.name = "bench";
-    float speed = 1; int w = 1280, h = 960, look = 1; bool state = false; struct Press { double at; int button; double hold; }; std::vector<Press> press;
+    float speed = 1; int w = 1280, h = 960, look = 1; bool state = false, split = false; struct Press { double at; int button; double hold; }; std::vector<Press> press;
     for (int i = 7; i < n; i++) {
         std::string x = a[i]; const size_t e = x.find('='); if (e == std::string::npos) continue; std::string k = x.substr(0, e), v = x.substr(e + 1);
-        if (k == "draws") s.draws = atoi(v.c_str()); else if (k == "driver") s.driver = v; else if (k == "speed") speed = float(atof(v.c_str())); else if (k == "size") sscanf(v.c_str(), "%dx%d", &w, &h); else if (k == "look") look = atoi(v.c_str()); else if (k == "state") state = true; else if (k == "pad") s.pad = atoi(v.c_str());
+        if (k == "draws") s.draws = atoi(v.c_str()); else if (k == "driver") s.driver = v; else if (k == "speed") speed = float(atof(v.c_str())); else if (k == "size") sscanf(v.c_str(), "%dx%d", &w, &h); else if (k == "look") look = atoi(v.c_str()); else if (k == "state") state = true; else if (k == "split") split = true; else if (k == "pad") s.pad = atoi(v.c_str());
         else if (k == "press") { std::stringstream r(v); std::string one; while (std::getline(r, one, ',')) { Press p{0, 0, 0.15}; sscanf(one.c_str(), "%lf:%d:%lf", &p.at, &p.button, &p.hold); press.push_back(p); } }
         else s.options += k + "\t" + v + "\n";
     }

@@ -82,6 +82,20 @@ object Settings {
         get() = data.optString("hud").ifEmpty { "pill" }
         set(v) = set("hud", v)
 
+    /** The other screen (play/SecondScreen.kt): "auto", "on" or "off"; whether it is dark; whether the game is on it, for a built-in one and one that is plugged in. */
+    var second: String
+        get() = data.optString("second").ifEmpty { "auto" }
+        set(v) = set("second", v)
+    var secondDark: Boolean
+        get() = data.optBoolean("secondDark")
+        set(v) = set("secondDark", if (v) true else null)
+    /** What it shows beside a game: 0 = the numbers, 1 = the menu. */
+    var secondPage: Int
+        get() = data.optInt("secondPage")
+        set(v) = set("secondPage", v)
+    fun secondSwapped(own: Boolean) = data.optBoolean(if (own) "secondSwapped" else "pluggedSwapped")
+    fun setSecondSwapped(own: Boolean, v: Boolean) = set(if (own) "secondSwapped" else "pluggedSwapped", if (v) true else null)
+
     var hudLocked: Boolean
         get() = data.optBoolean("hudLocked")
         set(v) = set("hudLocked", v)
@@ -156,6 +170,14 @@ object Settings {
     var orientation: String
         get() = data.optString("orientation").ifEmpty { "auto" }
         set(v) = set("orientation", v)
+
+    /** The same for PC games: "auto", "across" or "up"; and what is on the screen when it is held upright. */
+    var gameTurn: String
+        get() = data.optString("gameTurn").ifEmpty { "across" }
+        set(v) = set("gameTurn", v.takeIf { it != "across" })
+    var hudUp: Pair<Float, Float>?
+        get() = if (data.has("hudUpX")) data.optDouble("hudUpX").toFloat() to data.optDouble("hudUpY").toFloat() else null
+        set(v) { set("hudUpX", v?.first?.toDouble()); set("hudUpY", v?.second?.toDouble()) }
 
     /** Games may show HDR. */
     var hdr: Boolean

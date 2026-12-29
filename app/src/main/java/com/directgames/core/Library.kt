@@ -72,6 +72,9 @@ data class GameEntry(
     val account: Boolean = false,
     /** Made for a Mac: [exe] is the program inside its .app (core/Mac.kt). */
     val mac: Boolean = false,
+    /** How the phone is held for it: "auto", "across" or "up"; null = as in the app. Held upright it has buttons of its own. */
+    val turn: String? = null,
+    val layoutUp: String? = null,
 ) {
     val folder get() = File(Paths.games, id)
     val cover get() = File(Paths.covers, "$id.jpg")
@@ -97,6 +100,8 @@ data class GameEntry(
         /** Picture sizes offered in the options. */
         val SIZES = listOf("854x480", "960x540", "1280x720", "1600x900", "1920x1080") + OLD_SIZES
         const val DEFAULT_SIZE = "1280x720"
+        /** On a screen of nearly that shape, and above the buttons of a phone held upright. */
+        const val DEFAULT_TALL = "1024x768"
         val WIDTHS = 320..3840
         val HEIGHTS = 200..2160
         /** A size somebody has typed; null when it is none a game could be drawn at. */
@@ -106,15 +111,41 @@ data class GameEntry(
             return "${w}x$h"
         }
         val VSYNC = listOf("Game's choice", "On", "Off")
-        val SHAPES = listOf("Whole", "Stretched", "Fill screen")
+        val SHAPES = listOf("Whole", "Stretched", "Fill screen", "4:3", "16:9")
+        /** A shape the picture is pressed into, whatever the game draws; null = its own. */
+        fun ratio(shape: Int?): Float? = when (shape) { 3 -> 4f / 3; 4 -> 16f / 9; else -> null }
     }
 }
 
 object Library {
-    fun load(): List<GameEntry> = runCatching {
-        val a = JSONArray(Paths.library.readText())
+    /** The same list once more, for when a phone that went off has left the first one empty or cut short. */
+    private val copy get() = File(Paths.library.path + ".bak")
+    /** Is there once the list could not be read: its copy may lack a game, so a folder without a name is then no leftover. */
+    private val lost get() = File(Paths.library.path + ".lost")
+
+    private var held = 0
+    /** One change at a time, in all processes of the app: a Mac game has its own and changes its entry, too. */
+    private inline fun <T> alone(what: () -> T): T = synchronized(this) {
+        if (held > 0) return what()
+        val file = runCatching { java.io.RandomAccessFile(File(Paths.library.path + ".lock"), "rw") }.getOrNull()
+        val lock = file?.let { turn(it.channel) }
+        held++
+        try { what() } finally { held--; runCatching { lock?.release() }; runCatching { file?.close() } }
+    }
+
+    /** A change takes milliseconds; one that still holds it after two seconds is not waited for. */
+    private fun turn(c: java.nio.channels.FileChannel): java.nio.channels.FileLock? {
+        repeat(200) { runCatching { c.tryLock() }.getOrElse { return null }?.let { return it }; Thread.sleep(10) }
+        return null
+    }
+
+    /** Null when the list in [f] cannot be read. */
+    private fun list(f: File): List<GameEntry>? = runCatching {
+        val a = JSONArray(f.readText())
         (0 until a.length()).map { read(a.getJSONObject(it)) }
-    }.getOrDefault(emptyList()).sortedWith(compareByDescending<GameEntry> { it.lastPlayed }.thenBy { it.name.lowercase() })
+    }.getOrNull()
+
+    fun load(): List<GameEntry> = (list(Paths.library) ?: list(copy)).orEmpty().sortedWith(compareByDescending<GameEntry> { it.lastPlayed }.thenBy { it.name.lowercase() })
 
     fun read(o: JSONObject): GameEntry {
         val parts = o.optJSONObject("parts") ?: JSONObject()
@@ -131,11 +162,11 @@ object Library {
             o.optString("title").ifEmpty { null }, o.optInt("steam").takeIf { it > 0 }, o.optInt("grid").takeIf { it > 0 }, o.optLong("artDate"),
             o.optString("ownArt").split(' ').mapNotNull { n -> Slot.entries.firstOrNull { it.name == n } }.toSet(),
             if (o.has("clip")) o.getString("clip") else null,
-            o.optInt("vsync").coerceIn(0, 2), o.optInt("shape").coerceIn(0, 2), o.optBoolean("graph"),
+            o.optInt("vsync").coerceIn(0, 2), o.optInt("shape").coerceIn(0, GameEntry.SHAPES.lastIndex), o.optBoolean("graph"),
             if (o.has("hudX")) o.optDouble("hudX", 0.0).toFloat() to o.optDouble("hudY", 0.0).toFloat() else null,
             Look.from(o.optJSONObject("look")), o.optString("lookDriver").ifEmpty { null }, o.optInt("hz"),
             if (o.has("plainLimit")) o.getInt("plainLimit") else null,
-            o.optString("app").ifEmpty { null }, layout = o.optString("layout").ifEmpty { if (o.optBoolean("keys")) "keys" else null }, origin = Origin.from(o.optJSONObject("origin")),
+            o.optString("app").ifEmpty { null }, layout = o.optString("layout").ifEmpty { if (o.optBoolean("keys")) "keys" else null }, origin = Origin.from(o.optJSONObject("origin")), turn = o.optString("turn").ifEmpty { null }, layoutUp = o.optString("layoutUp").ifEmpty { null },
             presets = o.optJSONObject("presets")?.let { p -> Engine.entries.mapNotNull { e -> p.optString(e.name).ifEmpty { null }?.let { e to it } }.toMap() } ?: emptyMap(),
             boxed = if (o.has("boxed")) o.getBoolean("boxed") else null,
             controls = o.optJSONObject("controls")?.let { c -> c.keys().asSequence().associateWith { c.get(it) } } ?: emptyMap(),
@@ -152,10 +183,20 @@ object Library {
     private fun save(games: List<GameEntry>) {
         val a = JSONArray()
         for (g in games) a.put(toJson(g))
-        // Written beside the old file first, so a full disk cannot empty the library.
-        val next = File(Paths.library.path + ".new")
-        next.writeText(a.toString())
-        next.renameTo(Paths.library)
+        if (list(Paths.library) == null && Paths.games.list().orEmpty().isNotEmpty()) lost.writeText("")
+        // Really on the disk before it takes the old one's place, so a phone that goes off cannot empty the library; its
+        // new name as well, or an older list could be back.
+        write(Paths.library, a.toString(), sync = true)
+        runCatching { java.nio.channels.FileChannel.open(Paths.library.parentFile!!.toPath(), java.nio.file.StandardOpenOption.READ).use { it.force(true) } }
+        // The copy need not be waited for: the list itself is safe by now.
+        runCatching { write(copy, a.toString(), sync = false) }.onFailure { android.util.Log.w("DirectGames", "library", it) }
+    }
+
+    /** Written beside the old file first, so a full disk cannot empty it. */
+    private fun write(f: File, text: String, sync: Boolean) {
+        val next = File(f.path + ".new")
+        next.outputStream().use { it.write(text.toByteArray()); if (sync) it.fd.sync() }
+        if (!next.renameTo(f)) throw java.io.IOException("That did not work")
     }
 
     fun toJson(g: GameEntry): JSONObject =
@@ -163,30 +204,30 @@ object Library {
                 .apply { if (g.variables.isNotEmpty()) put("variables", g.variables); g.size?.let { put("size", it) }; g.limit?.let { put("limit", it) }; g.sync?.let { put("sync", it) }; g.saveFolder?.let { put("saveFolder", it) } }
                 .apply { g.windowsParts?.let { put("windowsParts", JSONArray(it.map { p -> p.id })) } }
                 .apply { g.title?.let { put("title", it) }; g.steam?.let { put("steam", it) }; g.grid?.let { put("grid", it) }; g.clip?.let { put("clip", it) } }
-                .apply { if (g.vsync != 0) put("vsync", g.vsync); if (g.shape != 0) put("shape", g.shape); if (g.graph) put("graph", true); g.layout?.let { put("layout", it) }; g.hudPlace?.let { (x, y) -> put("hudX", x.toDouble()); put("hudY", y.toDouble()) } }
+                .apply { if (g.vsync != 0) put("vsync", g.vsync); if (g.shape != 0) put("shape", g.shape); if (g.graph) put("graph", true); g.layout?.let { put("layout", it) }; g.turn?.let { put("turn", it) }; g.layoutUp?.let { put("layoutUp", it) }; g.hudPlace?.let { (x, y) -> put("hudX", x.toDouble()); put("hudY", y.toDouble()) } }
                 .apply { if (g.look != Look()) put("look", g.look.toJson()); g.lookDriver?.let { put("lookDriver", it) }; if (g.hz != 0) put("hz", g.hz); g.plainLimit?.let { put("plainLimit", it) }; g.app?.let { put("app", it) }; g.origin?.let { put("origin", it.toJson()) } }
                 .apply { if (g.presets.isNotEmpty()) put("presets", JSONObject().apply { g.presets.forEach { (e, id) -> put(e.name, id) } }); g.boxed?.let { put("boxed", it) }; if (g.controls.isNotEmpty()) put("controls", JSONObject(g.controls)); if (g.directX.isNotEmpty()) put("directX", JSONObject().apply { g.directX.forEach { (d, v) -> put(d.name, v) } }); if (g.mali.isNotEmpty()) put("mali", JSONObject().apply { g.mali.forEach { (m, v) -> put(m.name, v) } }) }
                 .apply { g.cores?.let { put("cores", it) }; g.coresSeen?.let { put("coresSeen", it) }; g.card?.let { put("card", it) }; g.battleye?.let { put("battleye", it) }; if (g.mac) put("mac", true); if (g.account) put("account", true) }
                 .put("artDate", g.artDate).put("ownArt", g.ownArt.joinToString(" ") { it.name })
                 .put("parts", JSONObject().apply { g.parts.forEach { (t, n) -> put(t.name, n) } })
 
-    @Synchronized fun put(game: GameEntry) = save(load().filter { it.id != game.id } + game)
+    fun put(game: GameEntry) = alone { save(load().filter { it.id != game.id } + game) }
 
     /** Changes one entry as it is now on disk, so that two changes at once do not undo each other. */
-    @Synchronized fun change(id: String, how: (GameEntry) -> GameEntry): GameEntry? = load().firstOrNull { it.id == id }?.let(how)?.also { put(it) }
+    fun change(id: String, how: (GameEntry) -> GameEntry): GameEntry? = alone { load().firstOrNull { it.id == id }?.let(how)?.also { put(it) } }
 
-    @Synchronized fun add(exe: File, name: String, mac: Boolean = false): GameEntry {
+    fun add(exe: File, name: String, mac: Boolean = false): GameEntry = alone {
         load().firstOrNull { it.exe == exe.path }?.let { return it }
         val g = GameEntry("g" + System.currentTimeMillis().toString(36) + (exe.path.hashCode() and 0xffff).toString(36), name, exe.path, mac = mac)
         put(g)
-        return g
+        g
     }
 
-    @Synchronized fun add(app: AndroidGames.App): GameEntry {
+    fun add(app: AndroidGames.App): GameEntry = alone {
         load().firstOrNull { it.app == app.id }?.let { return it }
         val g = GameEntry("a" + System.currentTimeMillis().toString(36) + (app.id.hashCode() and 0xffff).toString(36), app.name, "", app = app.id)
         put(g)
-        return g
+        g
     }
 
     /**
@@ -196,7 +237,7 @@ object Library {
      */
     fun remove(game: GameEntry, deleteSaves: Boolean) {
         if (deleteSaves) Saves.forget(game) else Saves.keep(game)
-        synchronized(this) { save(load().filter { it.id != game.id }) }
+        alone { save(load().filter { it.id != game.id }) }
         listOf(game.cover, game.art, game.logo, game.icon).forEach { it.delete() }
         runCatching { Logs.remove(game); Details.forget(game) }
         clear(game.folder)
@@ -214,10 +255,12 @@ object Library {
     fun tidy() {
         // Up to 0.7.5 a game of EA from Steam could end up with a program of its installer.
         for (g in load()) runCatching { if ("/__Installer/" in g.exe) g.origin?.options?.get("place")?.let { GameFinder.main(File(it)) }?.takeIf { "/__Installer/" !in it.path }?.let { put(g.copy(exe = it.path)) } }
+        // Lists of earlier versions have no copy yet.
+        alone { if (!copy.isFile && list(Paths.library) != null) runCatching { write(copy, Paths.library.readText(), sync = true) } }
         for (d in Paths.games.listFiles().orEmpty()) runCatching {
             if (d.name.endsWith(GONE)) { Wipe.folder(d); return@runCatching }
-            // Only when the list can really be read is a missing name a removed game.
-            val a = JSONArray(Paths.library.readText())
+            // Only when the list can really be read is a missing name a removed game. Not while it is being saved.
+            val a = alone { if (lost.exists()) return@runCatching; JSONArray(Paths.library.readText()) }
             if (a.length() == 0 || (0 until a.length()).any { a.getJSONObject(it).getString("id") == d.name }) return@runCatching
             val was = GameEntry(d.name, d.name, "")
             Saves.keep(was)

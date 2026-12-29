@@ -308,6 +308,7 @@ private fun ConsoleSheet(c: Console, onClose: () -> Unit, first: Int = 0, look: 
             when (tab) {
                 0 -> {
                     Line("Go on where you stopped", onOff(RetroGames.value(c.id, "resume") == "on")) { RetroGames.value(c.id, "resume", if (RetroGames.value(c.id, "resume") == "on") null else "on"); version++ }
+                    TurnPick(RetroGames.value(c.id, "turn")) { RetroGames.value(c.id, "turn", it); version++ }
                     Pick("Shape", named(RetroScreen.SHAPES), RetroGames.value(c.id, "shape")?.toIntOrNull() ?: 0) { RetroGames.value(c.id, "shape", "$it"); version++ }
                     Pick("Screen", named(RetroScreen.LOOKS), RetroGames.value(c.id, "look")?.toIntOrNull() ?: 0) { RetroGames.value(c.id, "look", "$it"); version++ }
                     val now = remember(version, core) { core.start + RetroGames.settings(c.id, core) }
@@ -367,7 +368,7 @@ private fun RetroOptions(g: RetroGame, onClose: () -> Unit, onPlay: () -> Unit, 
             if (RetroGames.settings(g.id, core).isNotEmpty()) Line("Own settings of this game", "Remove", warn = true) { RetroGames.reset(g.id, core); version++ }
             Line("Choose a cover") { picture = true }
             Line("Find the cover again") { g.cover.delete(); RetroGames.art++; scope.launch(Dispatchers.IO) { val ok = runCatching { RetroArt.find(g) }.getOrDefault(false); if (ok) RetroGames.art++; withContext(Dispatchers.Main) { if (!ok) Toast.makeText(context, Words.of("No cover found"), Toast.LENGTH_SHORT).show() } } }
-            com.directgames.core.Logs.of(g.name, g.id, g.system.title)?.let { d -> Line("Share log") { scope.launch { withContext(Dispatchers.IO) { runCatching { com.directgames.core.Logs.pack(context, d) } }.onSuccess { com.directgames.core.Logs.share(context, it) }.onFailure { Toast.makeText(context, "That did not work", Toast.LENGTH_LONG).show() } } } }
+            ShareLog(com.directgames.core.Logs.of(g.name, g.id, g.system.title))
             Line("File", note = g.file) {}
             if (g.discs.size > 1) Line("Discs", "${g.discs.size}") {}
         }

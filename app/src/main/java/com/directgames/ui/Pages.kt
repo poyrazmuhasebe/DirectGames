@@ -165,6 +165,12 @@ private fun PartLines(type: PartType, current: String?, none: String, onRemove: 
 }
 
 
+private val TURNS = listOf(Option("Auto", "auto"), Option("Landscape", "across"), Option("Portrait", "up"))
+
+/** How the phone is held for a PC game. */
+@Composable
+internal fun GameTurnPick(now: String?, set: (String?) -> Unit) = Pick("Orientation", listOf(Option<String?>("As in the app", null, TURNS.first { it.value == Settings.gameTurn }.name)) + TURNS.map { Option<String?>(it.name, it.value) }, now) { set(it) }
+
 /** How large the game is drawn: the usual sizes, or one of the user's own ([onCustom]). */
 @Composable
 internal fun SizePick(now: String?, usual: String, onCustom: () -> Unit, set: (String?) -> Unit) {
@@ -173,6 +179,14 @@ internal fun SizePick(now: String?, usual: String, onCustom: () -> Unit, set: (S
         "Picture size", listOf(recommended(usual)) + (listOfNotNull(now?.takeIf { it !in GameEntry.SIZES }) + GameEntry.SIZES).map { Option<String?>(it, it, "4:3".takeIf { _ -> it in GameEntry.OLD_SIZES }) }, now,
         buttons = listOf("Custom" to { picks.open = null; onCustom() }), onPick = set,
     )
+}
+
+/** The same in a running game, with the sheet for an own size. */
+@Composable
+internal fun SizeLine(game: GameEntry, set: (String?) -> Unit) {
+    var own by remember { mutableStateOf(false) }
+    SizePick(game.size, Settings.size ?: Runner.usual(game), { own = true }, set)
+    if (own) SizeSheet(Runner.size(game), { own = false }) { own = false; set(it) }
 }
 
 @Composable
@@ -363,7 +377,8 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
                     0 -> {
                         Pick("Orientation", listOf(Option("Auto", "auto"), Option("Landscape", "landscape"), Option("Portrait", "portrait")), Settings.orientation) { Settings.orientation = it; activity.turn(); version++ }
                         Line("Layout", remember(version) { val (a, b) = Settings.gameLayout(true) to Settings.gameLayout(false); if (a == b) Words.of(a.title) else Words.of(a.title) + "  ·  " + Words.of(b.title) }) { open = "layout" }
-                        SizePick(Settings.size, GameEntry.DEFAULT_SIZE, { open = "size" }) { Settings.size = it; version++ }
+                        Pick("Game orientation", TURNS, Settings.gameTurn) { Settings.gameTurn = it; version++ }
+                        SizePick(Settings.size, Runner.usual(), { open = "size" }) { Settings.size = it; version++ }
                         LimitPick(Settings.limit, null, Look(), 0, remember { rates(activity) }) { Settings.limit = it ?: 0; version++ }
                         if (remember { Hdr.possible(activity) }) Line("HDR", onOff(Settings.hdr)) { Settings.hdr = !Settings.hdr; version++ }
                         Pick("HUD", Hud.sizes.map { Option(Hud.name(it), it) }, Settings.hud) { Settings.hud = it; version++ }
@@ -414,7 +429,7 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
     }
     when (open) {
         "update" -> UpdateSheet(activity, { open = "" }) { open = "" }
-        "size" -> SizeSheet(Settings.size ?: GameEntry.DEFAULT_SIZE, { open = "" }) { Settings.size = it; version++; open = "" }
+        "size" -> SizeSheet(Settings.size ?: Runner.usual(), { open = "" }) { Settings.size = it; version++; open = "" }
         "variables" -> VariablesSheet(Settings.variables, { open = "" }) { Settings.variables = it; version++ }
         "cores" -> version.let { CoresSheet(Settings.cores, Settings.coresSeen, remember { com.directgames.core.CpuCores.read().map { it.index } }, { open = "" }, { Settings.coresSeen = it; version++ }) { Settings.cores = it; version++ } }
         "language" -> LanguageSheet { open = ""; version++ }
@@ -477,7 +492,7 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
         open == "installer" -> FilePicker("Run installer", { open = "" }, folder = false, accept = com.directgames.core.Runner::runs, start = File(game.exe).parentFile) { f -> open = ""; onClose(); GameActivity.open(activity, game, f) }
         open == "saves" -> SavesSheet(activity, game, { open = "" }) { g -> keep { it.copy(saveFolder = g.saveFolder) } }
         open == "name" -> TextSheet("Name", game.name, { open = "" }) { n -> if (n.isNotBlank()) save { it.copy(name = n.trim()) } else open = "" }
-        open == "size" -> SizeSheet(game.size ?: Settings.size ?: GameEntry.DEFAULT_SIZE, { open = "" }) { v -> save { it.copy(size = v) } }
+        open == "size" -> SizeSheet(Runner.size(game), { open = "" }) { v -> save { it.copy(size = v) } }
         open == "arguments" -> TextSheet("Start options", game.arguments, { open = "" }) { n -> save { it.copy(arguments = n.trim()) } }
         open == "directx" -> DirectXSheet(game, { open = "" }, { add(PartType.DXVK) }, keep = { how -> keep(how) })
         open == "card" -> CardSheet(game.card, true, { open = "" }) { v -> keep { it.copy(card = v) } }
@@ -528,6 +543,7 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
                     }
                     Line("Run installer") { open = "installer" }
                     Line("Use recommended") { save { it.copy(size = null, limit = null, hz = 0, vsync = 0, shape = 0, graph = false, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), sync = null, windowsParts = null, presets = emptyMap(), boxed = null, directX = emptyMap(), mali = emptyMap(), layout = null, controls = emptyMap()) } }
+                    ShareLog(Logs.of(game.name, game.id))
                     Line(if (Downloads.ours(game) != null) "Uninstall" else "Remove", warn = true) { open = "remove" }
                 }
                 "Controls" -> {
@@ -543,7 +559,8 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
                     VsyncPick(game.vsync) { v -> keep { it.copy(vsync = v) } }
                 }
                 "Picture" -> {
-                    SizePick(game.size, Settings.size ?: GameEntry.DEFAULT_SIZE, { open = "size" }) { v -> keep { it.copy(size = v) } }
+                    SizePick(game.size, Settings.size ?: Runner.usual(game), { open = "size" }) { v -> keep { it.copy(size = v) } }
+                    GameTurnPick(game.turn) { v -> keep { it.copy(turn = v) } }
                     PictureLines(game.shape, game.look, { v -> keep { it.copy(shape = v) } }) { l -> keep { it.copy(look = l) } }
                 }
                 "System" -> {
@@ -569,6 +586,14 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
     }
 }
 
+/** Sends the logs of one game; nothing before its first start. */
+@Composable
+internal fun ShareLog(logs: File?) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    if (logs != null) Line("Share log") { scope.launch { withContext(Dispatchers.IO) { runCatching { Logs.pack(context, logs) } }.onSuccess { Logs.share(context, it) }.onFailure { Toast.makeText(context, "That did not work", Toast.LENGTH_LONG).show() } } }
+}
+
 /** A Mac game has no Windows, so what belongs to that is left out. */
 @Composable
 private fun MacOptions(activity: MainActivity, game: GameEntry, rates: List<Float>, adding: Boolean, onClose: () -> Unit, open: (String) -> Unit, part: (PartType, String?) -> Unit, driver: () -> Unit, keep: ((GameEntry) -> GameEntry) -> Unit) {
@@ -582,6 +607,7 @@ private fun MacOptions(activity: MainActivity, game: GameEntry, rates: List<Floa
                 Line("Name", game.name) { open("name") }
                 Line("Start options", game.arguments.ifEmpty { "None" }) { open("arguments") }
                 Line("Use recommended") { keep { it.copy(size = null, limit = null, hz = 0, shape = 0, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), cores = null) } }
+                ShareLog(Logs.of(game.name, game.id))
                 Line(if (Downloads.ours(game) != null) "Uninstall" else "Remove", warn = true) { open("remove") }
             }
             "Controls" -> {
@@ -597,7 +623,7 @@ private fun MacOptions(activity: MainActivity, game: GameEntry, rates: List<Floa
                 RefreshPick(game.hz, rates) { v -> keep { it.copy(hz = v) } }
             }
             "Picture" -> {
-                SizePick(game.size, Settings.size ?: GameEntry.DEFAULT_SIZE, { open("size") }) { v -> keep { it.copy(size = v) } }
+                SizePick(game.size, Settings.size ?: Runner.usual(game), { open("size") }) { v -> keep { it.copy(size = v) } }
                 PictureLines(game.shape, game.look, { v -> keep { it.copy(shape = v) } }) { l -> keep { it.copy(look = l) } }
             }
             "System" -> {

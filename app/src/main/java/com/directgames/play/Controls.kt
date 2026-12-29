@@ -23,8 +23,9 @@ object Act {
     const val STICK_L = PAD or 0x20
     const val STICK_R = PAD or 0x30
     const val CROSS = PAD or 0x40
-    /** The phone's own keyboard. */
+    /** The phone's own keyboard, and the other one of our two layouts. */
     const val TYPE = 0x4000
+    const val OTHER = 0x4001
 
     fun four(from: Int) = List(4) { from + it }
     val WASD = listOf(0x11, 0x20, 0x1f, 0x1e)
@@ -40,7 +41,7 @@ object Act {
  */
 data class Control(
     val id: String, val kind: Kind, val acts: List<Int>, val x: Float, val y: Float, val r: Float, val wide: Float = 0f,
-    val label: String = id, val corner: Float = 1f, /** One tap presses, the next lets go. */ val stays: Boolean = false, /** How far around a stick it can be caught. */ val around: Float = 2.1f, val drawing: Drawing = Drawing(),
+    val label: String = id, val corner: Float = 1f, /** One tap presses, the next lets go. */ val stays: Boolean = false, /** How far around a stick it can be caught. */ val around: Float = 2.1f, val drawing: Drawing = Drawing(), /** Only shows where something is. */ val area: Boolean = false,
 ) {
     /** How far a finger is from the middle: 1 = at the edge. */
     fun away(px: Float, py: Float) = hypot(max(abs(px - x) - wide, 0f), py - y) / r
@@ -99,6 +100,24 @@ fun keyControls(w: Float, h: Float, size: Float): List<Control> {
         key("R", 0x13, -70f, -226f), key("E", 0x12, -134f, -200f), key("F", 0x21, -190f, -162f), key("Q", 0x10, -70f, -288f), key("G", 0x22, -254f, -110f, 20f), menu(w, h, s),
     )
 }
+
+/** Below the picture of a phone held upright, from [top] on: a touchpad with a mouse's buttons, and the keys most games want. */
+fun keysUp(w: Float, h: Float, size: Float, top: Float): List<Control> {
+    val s = min(min(w / 400f, 1.25f) * size, (h - top) / UP)
+    val gap = 7f * s
+    fun wide(n: Int, i: Int, y: Float, r: Float, id: String, act: Int, label: String = id): Control { val half = (w - gap * (n + 1)) / n / 2; return Control(id, Kind.BUTTON, listOf(act), gap + half + i * (2 * half + gap), y, r, half - r, label, corner = 0.55f) }
+    val first = top + 30f * s; val last = h - 34f * s; val clicks = last - 62f * s
+    val from = first + 27f * s; val to = clicks - 34f * s
+    return listOf("Esc" to 0x01, "Tab" to 0x0f, "Ctrl" to 0x1d, "Alt" to 0x38, "Shift" to 0x2a, "Enter" to 0x1c).mapIndexed { i, (n, k) -> wide(6, i, first, 19f * s, n, k) } +
+        Control("touchpad", Kind.BUTTON, emptyList(), w / 2, (from + to) / 2, (to - from) / 2, w / 2 - gap - (to - from) / 2, "", corner = 0.12f, area = true) +
+        wide(2, 0, clicks, 25f * s, "left", Act.LEFT) + wide(2, 1, clicks, 25f * s, "right", Act.RIGHT) +
+        Control("keyboard", Kind.BUTTON, listOf(Act.TYPE), 78f * s, last, 20f * s, 48f * s, com.directgames.core.Words.of("Keyboard"), corner = 0.55f) +
+        Control("other", Kind.BUTTON, listOf(Act.OTHER), w - 78f * s, last, 20f * s, 48f * s, com.directgames.core.Words.of("Controller"), corner = 0.55f) +
+        menu(w, h, s).copy(y = last)
+}
+/** So high it is on a screen 400 wide. */
+private const val UP = 380f
+fun keysUpRoom(w: Float, size: Float) = UP * min(w / 400f, 1.25f) * size
 
 /** Everything that is pressed at the moment. */
 class PadState {

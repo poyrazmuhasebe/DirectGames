@@ -31,6 +31,14 @@ data class Phone(val gpu: String) {
         internal var pretend: Phone? = null
         val current: Phone get() = pretend ?: own
 
+        /** The display is about as high as wide, as on handhelds with the buttons below it. */
+        var square = false; internal set
+        internal fun square(w: Int, h: Int) = w > 0 && h > 0 && maxOf(w, h) < minOf(w, h) * 1.42f
+        fun look(c: android.content.Context) {
+            val m = c.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)?.mode ?: return
+            square = square(m.physicalWidth, m.physicalHeight)
+        }
+
         private fun readRenderer(): String = runCatching {
             val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
             EGL14.eglInitialize(d, IntArray(1), 0, IntArray(1), 0)

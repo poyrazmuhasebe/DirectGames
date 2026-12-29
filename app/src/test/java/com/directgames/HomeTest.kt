@@ -503,6 +503,15 @@ val main = Thread.getAllStackTraces().keys.first { it.name.startsWith("SDK") }
         rule.onNodeWithText("Check files").assertExists()
     }
 
+    @Test fun `a game that has run has its logs in its own menu`() {
+        rule.onNodeWithText("Options").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Share log").assertDoesNotExist()
+        for (g in Library.load()) File(com.directgames.core.Logs.root, "${g.name}/current/info.txt").apply { parentFile!!.mkdirs(); writeText("== App\n") }
+        rule.onAllNodesWithText("Store").onFirst().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Game").performClick(); rule.waitForIdle(); shot("options-log")
+        rule.onNodeWithText("Share log").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun `saves, settings and downloads`() {
         val o = Shelf.owned[StoreId.GOG]!!
         Downloads.items += Downloads.Item(o[0], File("/x/a"), null, emptyList(), false).apply { state = Downloads.State.PAUSED }
@@ -544,6 +553,38 @@ val main = Thread.getAllStackTraces().keys.first { it.name.startsWith("SDK") }
         val list = Paths.library.readText(); Paths.library.writeText("broken"); Library.tidy()
         assertEquals("an unreadable list deletes nothing", listOf("g1"), Paths.games.list()!!.toList())
         Paths.library.writeText(list)
+    }
+
+    @Test fun `the list of games outlives a phone that goes off while it is written`() {
+        val all = Library.load().map { it.id }.toSet(); val one = Library.load().first()
+        Library.put(one)
+        File(Paths.games, "g1/windows").mkdirs()
+        for (bad in listOf("", "\u0000\u0000\u0000", "[{\"id\":\"g1\"")) {
+            Paths.library.writeText(bad)
+            assertEquals("read from its copy", all, Library.load().map { it.id }.toSet())
+            Library.put(one)
+            assertEquals("whole again after a change", all.size, org.json.JSONArray(Paths.library.readText()).length())
+        }
+        // The copy can be older than the list was: the folder of a game it does not know stays.
+        File(Paths.games, "newer/windows").mkdirs(); Library.tidy()
+        assertEquals(true, File(Paths.games, "newer/windows").isDirectory)
+        // Neither can be read: a game added now must not make the others count as taken out.
+        File(Paths.games, "g1/windows").mkdirs()
+        File(Paths.library.path + ".lost").delete()
+        Paths.library.writeText(""); File(Paths.library.path + ".bak").delete()
+        assertEquals(0, Library.load().size)
+        Library.add(File(Paths.files, "new.exe"), "New"); Library.tidy()
+        assertEquals(true, File(Paths.games, "g1/windows").isDirectory)
+        assertEquals(1, Library.load().size)
+    }
+
+    @Test fun `changes to the list of games wait for each other`() {
+        val played = Library.load().first { it.id == "g1" }.lastPlayed
+        val at = (0 until 8).map { n -> kotlin.concurrent.thread { repeat(5) { Library.change("g1") { g -> g.copy(lastPlayed = g.lastPlayed + 1) }; Library.add(File("/x/$n-$it.exe"), "N") } } }
+        at.forEach { it.join() }
+        assertEquals(40, Library.load().count { it.name == "N" })
+        assertEquals(played + 40, Library.load().first { it.id == "g1" }.lastPlayed)
+        assertEquals("the same in the copy", Paths.library.readText(), File(Paths.library.path + ".bak").readText())
     }
 
     @Test fun `a game has controls of its own`() {

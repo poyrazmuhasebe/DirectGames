@@ -14,6 +14,7 @@ class App : Application() {
         super.onCreate()
         Paths.init(this)
         Words.load(this)
+        com.directgames.core.Phone.look(this)
         com.directgames.core.Fixes.read = { assets.open("fixes.txt").use { it.reader().readText() } }
         // Where a Mac game runs there are no pages.
         if (":mac" in getProcessName() || ":retro" in getProcessName()) return

@@ -73,6 +73,7 @@ struct State {
     std::map<int, int> outcomes; int ticket = 0;
 
     ANativeWindow* window = nullptr; bool windowChanged = false;
+    ANativeWindow* second = nullptr; bool secondChanged = false; bool split = false;
     std::atomic<bool> quit{false}, running{false};
     bool paused = false;
     std::atomic<float> speed{1};
@@ -385,6 +386,7 @@ bool perform(const State::Task& t) {
         case host::LATENCY: S->audio.latency = std::clamp<int>(int(t.number), 20, 256); return true;
         case host::ONCE: S->once = t.number != 0; S->gl.forget(); return true;
         case host::LOOK: S->look = int(t.number); S->dirty = true; return true;
+        case host::SPLIT: S->split = t.number != 0; S->dirty = true; return true;
         case host::KEEP: return keep();
         case host::SAVE: { const size_t n = c.retro_serialize_size(); if (!n) return false; std::vector<uint8_t> b(n); return c.retro_serialize(b.data(), n) && pack(t.text, b.data(), n); }
         case host::LOAD: { auto b = unpack(t.text); return !b.empty() && c.retro_unserialize(b.data(), b.size()); }
@@ -404,12 +406,14 @@ bool perform(const State::Task& t) {
 }
 
 void present() {
-    auto& g = S->gl; if (!g.shows() || !S->shown) return;
+    auto& g = S->gl; if ((!g.shows() && !(S->split && g.showsOther())) || !S->shown) return;
     g.mine();
     // A few at most: a picture that stands still is still one.
     if (S->once && !S->paused && !g.fresh(S->shown, S->shownW, S->shownH, S->texW, S->texH) && ++S->same < 4) { if (S->vulkan) S->vk.drawn(); S->dirty = false; if (S->hardware && !S->vulkan) g.engines(); return; }
     S->same = 0; g.bindWindow();
-    g.draw(S->shown, S->shownW, S->shownH, S->texW, S->texH, S->below, S->rotation, S->look, g.winW, g.winH);
+    // The lower half first: only the first window waits for its display.
+    if (S->split && g.showsOther()) { g.mineOther(); g.bindWindow(); g.draw(S->shown, S->shownW, S->shownH, S->texW, S->texH, S->below, S->rotation, S->look, g.otherW, g.otherH, 2); g.swapOther(); g.mine(); g.bindWindow(); }
+    if (g.shows()) g.draw(S->shown, S->shownW, S->shownH, S->texW, S->texH, S->below, S->rotation, S->look, g.winW, g.winH, S->split ? 1 : 0);
     if (S->vulkan) S->vk.drawn();
     g.swap(); S->drawnFrames++;
     S->dirty = false;
@@ -437,7 +441,7 @@ std::string host::run(const Start& start) {
     auto& s = *S; s.start = start;
     // Every pad starts as a plain one; an engine that needs another is told afterwards.
     { std::stringstream r(start.options); std::string line; while (std::getline(r, line)) { const size_t t = line.find('\t'); if (t != std::string::npos) s.values[line.substr(0, t)] = line.substr(t + 1); } }
-    auto over = [&](std::string why) { std::lock_guard l(life); s.audio.close(); s.vk.stop(); s.gl.stop(); { std::lock_guard w(s.lock); if (s.window) { ANativeWindow_release(s.window); s.window = nullptr; } s.windowChanged = false; s.changed.notify_all(); } S = nullptr; if (!why.empty()) say("%s", why.c_str()); return why; };
+    auto over = [&](std::string why) { std::lock_guard l(life); s.audio.close(); s.vk.stop(); s.gl.stop(); { std::lock_guard w(s.lock); if (s.window) { ANativeWindow_release(s.window); s.window = nullptr; } if (s.second) { ANativeWindow_release(s.second); s.second = nullptr; } s.windowChanged = s.secondChanged = false; s.changed.notify_all(); } S = nullptr; if (!why.empty()) say("%s", why.c_str()); return why; };
     // Android's limit of open files is low for engines with many textures.
     rlimit files{}; if (getrlimit(RLIMIT_NOFILE, &files) == 0) { files.rlim_cur = files.rlim_max; setrlimit(RLIMIT_NOFILE, &files); }
     setpriority(PRIO_PROCESS, 0, -10);
@@ -474,16 +478,22 @@ std::string host::run(const Start& start) {
 
     auto next = Clock::now(), second = next, kept = next; int count = 0; double worst = 0, work = 0; auto before = next; int still = 0;
     while (!s.quit) {
-        ANativeWindow* w = nullptr; bool change = false; std::deque<State::Task> todo;
+        ANativeWindow *w = nullptr, *w2 = nullptr; bool change = false, change2 = false; std::deque<State::Task> todo;
         {
             std::unique_lock l(s.lock);
-            if (s.paused && s.tasks.empty() && !s.windowChanged && !s.dirty) s.changed.wait_for(l, std::chrono::milliseconds(200));
+            if (s.paused && s.tasks.empty() && !s.windowChanged && !s.secondChanged && !s.dirty) s.changed.wait_for(l, std::chrono::milliseconds(200));
             todo.swap(s.tasks);
             if (s.windowChanged) { change = true; w = s.window; }
+            if (s.secondChanged) { change2 = true; w2 = s.second; }
         }
         if (change) {
             s.gl.show(w); s.gl.forget(); if (s.hardware && !s.vulkan) s.gl.engines();
             { std::lock_guard l(s.lock); s.windowChanged = false; } s.changed.notify_all();
+            s.dirty = true;
+        }
+        if (change2) {
+            s.gl.showOther(w2); if (s.hardware && !s.vulkan) s.gl.engines();
+            { std::lock_guard l(s.lock); s.secondChanged = false; } s.changed.notify_all();
             s.dirty = true;
         }
         for (auto& t : todo) { const bool ok = perform(t); if (!ok) say("order %d failed", t.what); std::lock_guard l(s.lock); s.outcomes[t.ticket] = ok ? 1 : -1; if (s.outcomes.size() > 60) s.outcomes.erase(s.outcomes.begin()); }
@@ -543,6 +553,14 @@ void host::window(ANativeWindow* w) {
     std::unique_lock l(s->lock);
     ANativeWindow* old = s->window; s->window = w; s->windowChanged = true; s->changed.notify_all();
     if (s->running) s->changed.wait_for(l, std::chrono::seconds(2), [&] { return !s->windowChanged; });
+    if (old) ANativeWindow_release(old);
+}
+
+void host::other(ANativeWindow* w) {
+    State* s; { std::lock_guard l(life); s = S; if (!s) { if (w) ANativeWindow_release(w); return; } }
+    std::unique_lock l(s->lock);
+    ANativeWindow* old = s->second; s->second = w; s->secondChanged = true; s->changed.notify_all();
+    if (s->running) s->changed.wait_for(l, std::chrono::seconds(2), [&] { return !s->secondChanged; });
     if (old) ANativeWindow_release(old);
 }
 

@@ -27,6 +27,14 @@ Wine for Linux finds controllers through SDL: `native/dgpads`, built for x86-64 
 (LGPL-2.1-or-later): its driver for Wine is built by `fexwine.yml`, and its helper on Android's side,
 `app/prebuilt/arm64-v8a/libdirectaudiorelay.so`, is the one of its release `directaudio-linux-v1.2.0`.
 
+## The network list
+
+Android refuses apps two questions that glibc and Wine ask for the list of network cards. Wine's part for it
+(`nsiproxy.so`) then broke down in the middle of a request, and every program that had asked waited for ever: Steam at
+its start, on phones that keep strictly to the rules (SELinux enforcing). `addresses.c` asks the way Android allows, and
+`wine/fixes.py` does the rest, as in the app's other Wines. `fexwine.yml` builds it; the app brings it itself
+(`app/src/main/text/linux/nsiproxy.so`, run 52546264276) and puts it into the package it has fetched.
+
 ## The package
 
 `pack.sh` (workflow `linuxpack`) puts Wine, the small Linux and FEX into one file, which the app fetches when the first

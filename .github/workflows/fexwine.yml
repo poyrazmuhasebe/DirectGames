@@ -1,7 +1,7 @@
-# Our display part (wine/winedirect.drv, the Unix side) for the x86-64 Linux Wine that runs under FEX: DroidDeck-Proton 11.0-19.12.
+# Our display part (wine/winedirect.drv, the Unix side) and Wine's network list with our fixes (wine/fixes.py) for the x86-64 Linux Wine that runs under FEX: DroidDeck-Proton 11.0-19.12.
 name: fexwine
 on:
-  push: { paths: ['wine/winedirect.drv/**', '.github/workflows/fexwine.yml'], branches: ['feat/eac'] }
+  push: { paths: ['wine/winedirect.drv/**', 'wine/fixes.py', 'native/fexlinux/addresses.c', '.github/workflows/fexwine.yml'], branches: ['feat/eac'] }
   workflow_dispatch:
 concurrency: { group: 'fexwine-${{ github.ref }}', cancel-in-progress: true }
 env:
@@ -37,14 +37,19 @@ jobs:
           rm -rf .git
       - name: Build
         run: |
-          rsync -rc --exclude='*.o' dg/wine/winedirect.drv/ wine/dlls/winedirect.drv/; cd wine; D=dlls/winedirect.drv
+          rsync -rc --exclude='*.o' dg/wine/winedirect.drv/ wine/dlls/winedirect.drv/; python3 dg/wine/fixes.py wine; cd wine; f=dlls/nsiproxy.sys/ndis.c; grep -q '<errno.h>' $f || sed -i '1i #include <errno.h>' $f; D=dlls/winedirect.drv
           O="$(for f in clipboard edid link main opengl pointer window; do echo $D/$f.o; done)"
-          make -j$(nproc) $O dlls/winedirectaudio.drv/directaudio.o > build.log 2>&1 || { grep -E 'error|Error|No rule' -A4 build.log | tail -70; exit 1; }
+          N="$(for f in icmp_echo ip ndis nsi tcp udp; do echo dlls/nsiproxy.sys/$f.o; done)"
+          make -j$(nproc) $O $N dlls/winedirectaudio.drv/directaudio.o > build.log 2>&1 || { grep -E 'error|Error|No rule' -A4 build.log | tail -70; exit 1; }
           grep -E 'winedirect.*warning' -A3 build.log || true
           mkdir -p stub ../out/x86_64-unix; for l in ntdll win32u; do echo | gcc -shared -Wl,-soname,$l.so -o stub/$l.so -xc -; done
           gcc -shared -Wl,-Bsymbolic -Wl,-soname,winedirect.so -Wl,--no-as-needed -Wl,--unresolved-symbols=ignore-all '-Wl,-rpath,$ORIGIN' -s -o ../out/x86_64-unix/winedirect.so $O stub/win32u.so stub/ntdll.so -lm
           gcc -shared -Wl,-Bsymbolic -Wl,-soname,winedirectaudio.so -Wl,--no-as-needed -Wl,--unresolved-symbols=ignore-all '-Wl,-rpath,$ORIGIN' -s -o ../out/x86_64-unix/winedirectaudio.so dlls/winedirectaudio.drv/directaudio.o stub/ntdll.so -lpthread
           nm -D -u ../out/x86_64-unix/winedirectaudio.so | grep -v GLIBC
+          gcc -D_GNU_SOURCE -O2 -fPIC -Wall -c -o addresses.o ../dg/native/fexlinux/addresses.c
+          gcc -shared -Wl,-Bsymbolic -Wl,-soname,nsiproxy.so -Wl,--no-as-needed -Wl,--unresolved-symbols=ignore-all '-Wl,-rpath,$ORIGIN' -s -o ../out/x86_64-unix/nsiproxy.so $N addresses.o stub/ntdll.so
+          nm -D -u ../out/x86_64-unix/nsiproxy.so | grep -v GLIBC; nm -D ../out/x86_64-unix/nsiproxy.so | grep -E 'ifaddrs|unix_call_funcs'
+          if nm -D -u ../out/x86_64-unix/nsiproxy.so | grep -E 'U (getifaddrs|if_nametoindex)'; then exit 1; fi
           readelf -d ../out/x86_64-unix/winedirect.so | grep -E 'NEEDED|RUNPATH|RPATH'; nm -D -u ../out/x86_64-unix/winedirect.so | grep -v GLIBC | head -80
       - uses: actions/upload-artifact@v4
         with: { name: fexwine, path: out }

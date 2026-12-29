@@ -25,13 +25,18 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.directgames.ui.LimitQuick
+import com.directgames.ui.LookQuicks
+import com.directgames.ui.MacMenu
+import com.directgames.ui.Numbers
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.ComposeView
 import com.K1rAQu.Machlator.MacBundles
 import com.K1rAQu.Machlator.MachlatorJni
 import com.K1rAQu.Machlator.Rumble
@@ -63,7 +68,7 @@ import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 /** A Mac game, in a process of its own that ends with it (AndroidManifest: ":mac"). What comes before and after is in [MacActivity]. */
-class MacScreen : ComponentActivity() {
+class MacScreen : PlayScreen() {
     companion object {
         /** So long a game may take to save and end by itself. */
         private const val PATIENCE = 6_000L
@@ -75,24 +80,24 @@ class MacScreen : ComponentActivity() {
     var loading by mutableStateOf(true); private set
     var progress by mutableFloatStateOf(0f); private set
     var leaving by mutableStateOf(false); private set
-    var menu by mutableStateOf(false)
-    val picks = Picks()
-    val lines = List(5) { t -> LineMemory(Settings.menuLine(t)) }
-    val places = List(5) { ListPlace() }
+    override var menu by mutableStateOf(false)
+    override val picks = Picks()
+    override val lines = List(5) { t -> LineMemory(Settings.menuLine(t)) }
+    override val places = List(5) { ListPlace() }
     var hudSize by mutableStateOf(Settings.hud); private set
     var limit by mutableIntStateOf(0); private set
-    var selected = false
-    var lost by mutableIntStateOf(0); private set
+    override var selected = false
+    override var lost by mutableIntStateOf(0); private set
 
+    /** A window of the game's own is open; it lies where the keys are. */
+    var asks by mutableStateOf(false); private set
     /** The game wants a line of text. */
     var asked by mutableStateOf<TextPrompts.Ask?>(null); private set
     /** The buttons are being changed. */
     var editor by mutableStateOf<LayoutEditor?>(null); private set
 
     private lateinit var view: GameView
-    private lateinit var hud: Hud
     private lateinit var buttons: OnScreen
-    private lateinit var cover: ComposeView
     private lateinit var arrow: Arrow
     private lateinit var input: MacInput
     private lateinit var pad: MacPad
@@ -152,23 +157,18 @@ class MacScreen : ComponentActivity() {
         buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { locked || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { open() }
         buttons.layout = Layout.of(entry.layout)
         buttons.visibility = View.GONE
-        cover = ComposeView(this).apply { setContent { MacOverlay(this@MacScreen) } }
-        hud = Hud(this, Phone.current.shortName, "Mac", entry.hudPlace ?: Settings.hudPlace) { x, y -> Settings.hudPlace = x to y; keep { it.copy(hudPlace = x to y) } }
-        hud.holder.visibility = View.GONE
-        val now = display?.mode
-        modes = display?.supportedModes.orEmpty().filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now.physicalHeight }
+        val counter = Hud(this, Phone.current.shortName, "Mac", entry.hudPlace ?: Settings.hudPlace) { x, y -> Settings.hudPlace = x to y; keep { it.copy(hudPlace = x to y) } }
+        counter.holder.visibility = View.GONE; hud = counter
         getSystemService(DisplayManager::class.java).registerDisplayListener(watcher, ui)
-        setContentView(FrameLayout(this).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
+        lay(FrameLayout(this).apply {
             addView(view, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, android.view.Gravity.CENTER))
             addView(glass, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, android.view.Gravity.CENTER))
             addView(arrow, FrameLayout.LayoutParams(arrow.side, arrow.side))
             addView(buttons, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(UiForms.host(this@MacScreen) { on -> if (on) { menu = false; release() }; showButtons() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(hud.holder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(cover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(counter.holder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) fit(r - l, b - t) }
-        })
+        }, listOf(UiForms.host(this) { on -> asks = on; if (on) { menu = false; release() }; showButtons() })) { MacOverlay(this) }
+        modes = readModes()
         limit = entry.limit ?: Settings.limit
         runCatching { startForegroundService(Intent(this, MacService::class.java).putExtra("name", entry.name)) }
         pace()
@@ -181,9 +181,12 @@ class MacScreen : ComponentActivity() {
         val (pw, ph) = points
         val (a, b) = w.toFloat() / pw to h.toFloat() / ph
         val k = when (game?.shape) { 1 -> null; 2 -> maxOf(a, b); else -> minOf(a, b) }
-        val to = if (k == null) w to h else (pw * k).roundToInt() to (ph * k).roundToInt()
+        val own = GameEntry.ratio(game?.shape)
+        val to = if (own != null) { if (w > h * own) (h * own).roundToInt() to h else w to (w / own).roundToInt() } else if (k == null) w to h else (pw * k).roundToInt() to (ph * k).roundToInt()
         for (v in listOf(view, glass)) v.layoutParams = v.layoutParams.apply { width = to.first; height = to.second }
     }
+    /** See [GameActivity.size]. */
+    fun size(v: String?) { keep { it.copy(size = v) }; com.directgames.ui.Toast.makeText(this, "Counts from the next start of the game", com.directgames.ui.Toast.LENGTH_LONG).show() }
     fun shape(v: Int) { keep { it.copy(shape = v) }; (view.parent as View).let { fit(it.width, it.height) } }
 
     // ---- the engine
@@ -191,7 +194,7 @@ class MacScreen : ComponentActivity() {
     private fun begin(entry: GameEntry, s: Surface) {
         started = true
         val app = Mac.bundle(File(entry.exe))
-        val hz = display?.refreshRate ?: 60f
+        val hz = second.display?.refreshRate ?: 60f
         thread(name = "mac-game") {
             try {
                 val b = app?.let { MacBundles.inspect(it) } ?: throw java.io.IOException("The game's files are missing")
@@ -263,7 +266,7 @@ class MacScreen : ComponentActivity() {
         if (leaving) return
         release()
         menu = false; leaving = true
-        hud.holder.visibility = View.GONE
+        hudOn = false
         ui.postDelayed({ gone("closed by the user, stopped", null) }, PATIENCE + 6_000)
         thread(name = "mac-quit") {
             val t = System.currentTimeMillis()
@@ -305,7 +308,7 @@ class MacScreen : ComponentActivity() {
     private fun route() {
         val g = game ?: return
         val l = g.look
-        val hz = display?.refreshRate ?: 60f
+        val hz = second.display?.refreshRate ?: 60f
         val shown = shown
         runCatching { worker.execute { synchronized(way) {
             if (!alive || loading) return@synchronized
@@ -360,7 +363,34 @@ class MacScreen : ComponentActivity() {
         shown = if (step != null) fps * step.times else fps
         if (alive) MachlatorJni.nativeSetFpsLimit(fps)
         val want = Pace.refresh(shown, usable)
-        window.attributes = window.attributes.apply { preferredDisplayModeId = modes.firstOrNull { it.refreshRate == want }?.modeId ?: 0 }
+        prefer(modes.firstOrNull { it.refreshRate == want }?.modeId ?: 0)
+    }
+
+    // ---- the other screen (PlayScreen.kt)
+
+    override val gameView: View get() = view
+    override fun closeMenu() = close()
+    override val busy get() = loading || leaving || asked != null || editor != null
+    override val art get() = game?.let { it.art.takeIf { f -> f.isFile } ?: it.picture() }
+    private var fps = 0f
+    override fun reading() = (if (working) Screen.stats().takeIf { it.frames > 0 } else null)?.let { (if (it.made) it.shown else it.fps) to it.slowMs } ?: (fps to 0f)
+    private val metrics by lazy { com.winlator.star.widget.HudMetrics(applicationContext) }
+    override fun numbers() = Numbers.of(metrics.snapshot())
+    @Composable override fun MenuHere(modifier: Modifier) = MacMenu(this, modifier, beside = true)
+    @Composable override fun Switches(row: RowScope, more: (String) -> Unit) = with(row) {
+        val g = game
+        val look = g?.look ?: Look()
+        val usable = modes.filter { it.refreshRate.roundToInt() == g?.hz }.map { it.refreshRate }.ifEmpty { rates }
+        LimitQuick(if (look.making) Pace.steps(look.times, usable).map { it.fps } else listOf(0) + Pace.limits(usable), if (look.making) Pace.step(limit, look.times, usable)?.fps ?: 0 else limit, { more("Frames") }) { choose(it) }
+        LookQuicks(look, more) { look(it) }
+    }
+    override fun moved() {
+        super.moved()
+        modes = readModes()
+        pace()
+        second.display?.let { d -> if (alive) MachlatorJni.nativeSetDisplayRate(d.refreshRate); if (working) Screen.turn(d.rotation) }
+        route()
+        if (inGame) menuInFront(false) else if (menu) { menuPlace.requestFocus(); lost++ }
     }
 
     fun choose(fps: Int) { limit = fps; keep { it.copy(limit = fps) }; pace(); route() }
@@ -373,14 +403,14 @@ class MacScreen : ComponentActivity() {
         thread(name = "lossless") { val wrong = Lossless.add(file); ui.post { adding = false; then(wrong); if (wrong == null) { pace(); route() } } }
     }
 
-    fun chooseHud(size: String) { hudSize = size; Settings.hud = size; hud.apply() }
-    fun redrawHud() = hud.apply()
+    fun chooseHud(size: String) { hudSize = size; Settings.hud = size; hud?.apply() }
+    fun redrawHud() = hud?.apply()
 
     private val watcher = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
         override fun onDisplayChanged(id: Int) {
-            val d = this@MacScreen.display?.takeIf { it.displayId == id } ?: return
+            val d = second.display?.takeIf { it.displayId == id } ?: return
             if (alive) MachlatorJni.nativeSetDisplayRate(d.refreshRate)
             if (working) { Screen.refresh(d.refreshRate, shown.toFloat()); Screen.turn(d.rotation) }
         }
@@ -391,7 +421,7 @@ class MacScreen : ComponentActivity() {
     private var locked = false
     private var label = ""
     private val counts = LongArray(5)
-    private val stage = IntArray(5)
+    private val steps = IntArray(5)
     private var round = 0
     private var pictures = 0
 
@@ -420,24 +450,26 @@ class MacScreen : ComponentActivity() {
         e.nativeGetPerfStats(counts)
         frames = counts[1]
         val fps = counts[0] / 10f
+        this.fps = fps
+        dress()
         val mode = e.nativeGetCursorMode()
         locked = mode == MacInput.LOCKED
         if (loading) {
-            e.nativeGetStartupProgress(stage)
-            progress = if (stage[2] > 0) stage[1].toFloat() / stage[2] else 0f
+            e.nativeGetStartupProgress(steps)
+            progress = if (steps[2] > 0) steps[1].toFloat() / steps[2] else 0f
             // The first pictures of many games are black.
-            if (frames > 3 && ++pictures > 5 || UiForms.isShown) { loading = false; hud.holder.visibility = View.VISIBLE; route() }
+            if (frames > 3 && ++pictures > 5 || UiForms.isShown) { loading = false; hudOn = true; route() }
         }
         if (round++ % 10 == 0) pad.plain = when (Handling.now.padAsKeys) { "on" -> false; "off" -> true; else -> frames < 300 || e.nativeGameReadsControllers() }
         val made = if (working) Screen.stats().takeIf { it.frames > 0 } else null
         noteSpeed()
-        hud.read(made ?: Screen.Stats(FloatArray(21).also { it[1] = 1f; it[2] = fps; it[3] = if (fps > 0) 1000 / fps else 0f; it[4] = frames.toFloat(); it[5] = points.first.toFloat(); it[6] = points.second.toFloat(); it[12] = fps }))
+        hud?.read(made ?: Screen.Stats(FloatArray(21).also { it[1] = 1f; it[2] = fps; it[3] = if (fps > 0) 1000 / fps else 0f; it[4] = frames.toFloat(); it[5] = points.first.toFloat(); it[6] = points.second.toFloat(); it[12] = fps }))
         val l = "Metal" + if (made?.made == true) " + ${Look.MADE[game?.look?.made ?: 0]}" else ""
-        if (l != label) { label = l; hud.engine(l) }
+        if (l != label) { label = l; hud?.engine(l) }
         arrow.visibility = if (inGame && !locked && arrow.used && !e.nativeIsCursorHidden()) View.VISIBLE else View.GONE
         showButtons()
         pads?.gyro(inGame && front, display?.rotation ?: 0) { x, y -> arrow.used = true; input.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
-        val hold = locked && inGame && hasMouse()
+        val hold = locked && inGame && hasMouse() && !second.swapped
         if (hold != view.hasPointerCapture()) { if (hold) view.requestPointerCapture() else view.releasePointerCapture() }
     }
 
@@ -469,10 +501,10 @@ class MacScreen : ComponentActivity() {
     fun open() { release(); menu = true }
     fun close() { picks.open = null; menu = false }
 
-    fun menuInFront(open: Boolean) {
-        view.isFocusable = !open; view.isFocusableInTouchMode = !open
-        if (open) cover.requestFocus() else {
-            selected = false; view.requestFocus()
+    override fun menuInFront(open: Boolean) {
+        keysTo(open)
+        if (!open) {
+            selected = false
             lines.forEachIndexed { t, l -> l.last?.let { if (it != Settings.menuLine(t)) Settings.setMenuLine(t, it) } }
         }
     }
@@ -480,12 +512,12 @@ class MacScreen : ComponentActivity() {
     fun keyboard() {
         menu = false
         menuInFront(false)
-        view.typing = true
-        getSystemService(InputMethodManager::class.java).let { it.restartInput(view); it.showSoftInput(view, 0) }
+        writes?.typing = true
+        getSystemService(InputMethodManager::class.java).let { it.restartInput(hand); it.showSoftInput(hand, 0) }
     }
 
     private fun showButtons() {
-        val want = editor != null || inGame && when (Handling.now.touchButtons) { "on" -> true; "off" -> false; else -> InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) } && !(hasMouse() && hasKeys()) }
+        val want = !second.far && (editor != null || inGame && when (Handling.now.touchButtons) { "on" -> true; "off" -> false; else -> InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) } && !(hasMouse() && hasKeys()) })
         if (want == (buttons.visibility == View.VISIBLE)) return
         if (!want) { buttons.release(); pads?.screen(null) }
         buttons.visibility = if (want) View.VISIBLE else View.GONE
@@ -519,11 +551,13 @@ class MacScreen : ComponentActivity() {
             if (asked != null) return super.dispatchKeyEvent(e)
             // A window of the game's own is worked like any page.
             if (UiForms.isShown && !menu) { if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (!down) open(); return true }; return super.dispatchKeyEvent(e) }
+            if (sheetThere) return second.press(e)
             if (e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_BUTTON_B || menu && e.keyCode == KeyEvent.KEYCODE_ESCAPE) {
                 if (!down) { if (menu) { if (picks.open != null) picks.open = null else close() } else quit() }
                 return true
             }
-            if (!selected && Pads.isPad(e.device)) { if (down && e.repeatCount == 0) { cover.requestFocus(); lost++ }; return true }
+            if (!selected && Pads.isPad(e.device)) { if (down && e.repeatCount == 0) { menuPlace.requestFocus(); lost++ }; return true }
+            if (menuThere(e)) return second.press(e)
             return super.dispatchKeyEvent(e)
         }
         when (e.keyCode) {

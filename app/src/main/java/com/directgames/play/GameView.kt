@@ -4,34 +4,45 @@ import android.content.Context
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.SurfaceView
+import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 
-/** The game's surface; it also takes what is typed on the phone's keyboard. */
-class GameView(context: Context) : SurfaceView(context) {
-    var typing = false
+/** Takes what is typed on the phone's keyboard. */
+interface Typist { var typing: Boolean }
 
+/** The game's surface; it also takes what is typed. */
+class GameView(context: Context) : SurfaceView(context), Typist {
+    override var typing = false
     override fun onCheckIsTextEditor() = typing
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection? = if (typing) Typing(this, info) else null
+}
 
-    override fun onCreateInputConnection(info: EditorInfo): InputConnection? {
-        if (!typing) return null
+/** Takes what is typed while the game's own view is on another screen: a window there has no keyboard. */
+class TypingView(context: Context) : View(context), Typist {
+    override var typing = false
+    override fun onCheckIsTextEditor() = typing
+    override fun onCreateInputConnection(info: EditorInfo): InputConnection? = if (typing) Typing(this, info) else null
+}
+
+private class Typing(private val view: View, info: EditorInfo) : BaseInputConnection(view, false) {
+    init {
         info.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         info.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
-        return object : BaseInputConnection(this, false) {
-            override fun commitText(text: CharSequence, position: Int): Boolean { text.forEach { type(it) }; return true }
-            override fun setComposingText(text: CharSequence, position: Int) = true
-            override fun deleteSurroundingText(before: Int, after: Int): Boolean { repeat(before) { press(0x0e, false) }; return true }
-            override fun performEditorAction(action: Int): Boolean { press(0x1c, false); return true }
-            override fun sendKeyEvent(e: KeyEvent): Boolean = Keys.send(e)
-        }
     }
+
+    override fun commitText(text: CharSequence, position: Int): Boolean { text.forEach { type(it) }; return true }
+    override fun setComposingText(text: CharSequence, position: Int) = true
+    override fun deleteSurroundingText(before: Int, after: Int): Boolean { repeat(before) { press(0x0e, false) }; return true }
+    override fun performEditorAction(action: Int): Boolean { press(0x1c, false); return true }
+    override fun sendKeyEvent(e: KeyEvent): Boolean = Keys.send(e)
 
     private fun press(scan: Int, shift: Boolean) {
         if (shift) Inputs.key(0x2a, 0)
         Inputs.key(scan, 0)
         // Games look at the keyboard once per frame: too short a press would be missed.
-        postDelayed({ Inputs.key(scan, Screen.KEY_UP); if (shift) Inputs.key(0x2a, Screen.KEY_UP) }, 30)
+        view.postDelayed({ Inputs.key(scan, Screen.KEY_UP); if (shift) Inputs.key(0x2a, Screen.KEY_UP) }, 30)
     }
 
     private fun type(c: Char) {

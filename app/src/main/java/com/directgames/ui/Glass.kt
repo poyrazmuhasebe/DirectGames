@@ -321,6 +321,39 @@ fun shoulder(e: KeyEvent): Int = when (e.key) {
 @Composable
 fun SheetList(modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) = LazyColumn(modifier, LocalStay.current?.list ?: rememberLazyListState(), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
 
+/** Where sheets lie that cannot have a window of their own, as on the other screen (play/SecondScreen.kt); the last one is on top. */
+class Floor {
+    class Piece(val close: () -> Unit, val content: @Composable () -> Unit)
+    val pieces = mutableStateListOf<Piece>()
+}
+val LocalFloor = staticCompositionLocalOf<Floor?> { null }
+
+/** The sheets of [floor], over everything else there. */
+@Composable
+fun Sheets(floor: Floor) = floor.pieces.forEach { p -> key(p) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))) { p.content() } } }
+
+@Composable
+private fun OwnWindow(onClose: () -> Unit, content: @Composable () -> Unit) {
+    val floor = LocalFloor.current
+    if (floor == null) {
+        Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) { SameSize {
+            // A panel is a window of its own; without this it brings Android's bars back.
+            val view = LocalView.current
+            SideEffect { (view.parent as? DialogWindowProvider)?.window?.whole() }
+            content()
+        } }
+        return
+    }
+    val around by rememberUpdatedState(currentCompositionLocalContext)
+    val now by rememberUpdatedState(content)
+    val close by rememberUpdatedState(onClose)
+    DisposableEffect(floor) {
+        val p = Floor.Piece({ close() }) { CompositionLocalProvider(around) { now() } }
+        floor.pieces += p
+        onDispose { floor.pieces -= p }
+    }
+}
+
 /** A panel over the page. Always closes by touch (✕, outside) and with B; long content scrolls. */
 @Composable
 fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List<String> = emptyList(), tab: Int = 0, onTab: (Int) -> Unit = {}, /** Changes when the content does: the controller is put on it anew. */ part: Any? = null, width: Dp = 520.dp, /** Stands beside the ✕. */ action: (@Composable () -> Unit)? = null, bottom: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
@@ -329,10 +362,7 @@ fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List
     val key = listOf(currentCompositeKeyHashCode, title, tab, part)
     val stay = remember(key) { stays.of(key) }
     DisposableEffect(stays) { stays.open++; onDispose { stays.open-- } }
-    Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false)) { SameSize {
-        // A panel is a window of its own; without this it brings Android's bars back.
-        val view = LocalView.current
-        SideEffect { (view.parent as? DialogWindowProvider)?.window?.whole() }
+    OwnWindow(onClose) {
         val start = remember { FocusRequester() }
         val picks = remember(tab) { Picks() }
         FocusFirst(start, Triple(title, tab, part), stay.lines.focus)
@@ -361,5 +391,5 @@ fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List
                 if (bottom != null) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End), content = bottom)
             }
         }
-    } }
+    }
 }

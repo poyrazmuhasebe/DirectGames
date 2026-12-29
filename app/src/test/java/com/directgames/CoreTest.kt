@@ -1302,6 +1302,19 @@ class CoreTest {
         assertEquals(mapOf(act.PAD + 1 to listOf(0x39)), map.of("KEY_A=KEY_B;GAMEPAD_BUTTON_Z9=KEY_A;GAMEPAD_BUTTON_X;GAMEPAD_BUTTON_Y=;;GAMEPAD_BUTTON_B=KEY_NEW+KEY_SPACE+KEY_SPACE").acts)
     }
 
+    // ---- the other screen
+
+    @Test fun `a second screen is taken by itself, a television only when the user says so`() {
+        val s = com.directgames.play.SecondScreen.Companion
+        val own = com.directgames.play.SecondScreen.Kind.BUILT_IN; val touch = com.directgames.play.SecondScreen.Kind.TOUCH; val tv = com.directgames.play.SecondScreen.Kind.OTHER
+        assertEquals(listOf(null, 0, 0, null), listOf(emptyList(), listOf(own), listOf(touch), listOf(tv)).map { s.pick(s.AUTO, it) })
+        assertEquals(2, s.pick(s.AUTO, listOf(tv, touch, own))); assertEquals(1, s.pick(s.AUTO, listOf(tv, touch)))
+        assertEquals(0, s.pick(s.ON, listOf(tv))); assertEquals(1, s.pick(s.ON, listOf(tv, touch))); assertEquals(null, s.pick(s.ON, emptyList()))
+        assertEquals(null, s.pick(s.OFF, listOf(own, touch, tv)))
+        // Android says what is built in; where it does not, the names of the two devices do.
+        assertEquals(listOf(own, own, own, touch, tv, tv), listOf(s.kind(1, "x", false), s.kind(null, "Retroid Pocket Duo Lite Plus", false), s.kind(null, "AYN Thor", true), s.kind(2, "Retroid Pocket 6", true), s.kind(2, "AYN Thor", false), s.kind(null, "x", false)))
+    }
+
     // ---- languages
 
     private fun words(name: String) = org.json.JSONObject(File("src/main/text/words/$name.json").readText()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
@@ -1565,7 +1578,11 @@ class CoreTest {
         assertEquals(listOf(1, 6), Cores.list("6, 1,1,99", odin)); assertEquals((0..7).toList(), Cores.list("99", odin))
         val p = Cores.Plan(listOf(0, 1, 6, 7), true)
         assertEquals("c3" to "4:0,1,6,7", p.mask to p.topology)
-        assertEquals(listOf("/system/bin/taskset", "c3"), Cores.before(p)); assertEquals(emptyList<String>(), Cores.before(null))
+        assertEquals("c3", Cores.before(p).last())
+        // A phone that refuses (here: no taskset at all) starts the game all the same, with its words as they were.
+        val said = ProcessBuilder(listOf("/bin/sh") + Cores.before(p).drop(1) + listOf("/bin/echo", "a b", "\"c\$d")).start()
+        assertEquals("a b \"c\$d\n", said.inputStream.reader().readText()); assertEquals(0, said.waitFor())
+        assertEquals(emptyList<String>(), Cores.before(null))
         assertEquals("0–3, 6, 7", Cores.says(listOf(0, 1, 2, 3, 6, 7))); assertEquals("0, 1, 5–7", Cores.says(listOf(0, 1, 5, 6, 7)))
     }
 
@@ -1595,6 +1612,8 @@ class CoreTest {
         assertEquals("The screen did not answer", Runner.why(up + up + deaf, ea)); assertEquals("The screen did not answer", Runner.why(deaf, null))
         assertEquals("This game uses EA's anti-cheat, which does not work here", Runner.why(up + deaf + up, ea))
         assertTrue(Runner.why("import_dll Library foo.dll (which is needed by x)", ea).startsWith("The game needs foo.dll"))
+        assertEquals("The game needs oo2core_5_win64.dll\nThe game's files are missing", Runner.why("import_dll Library oo2core_5_win64.dll (which is needed by x)\nimport_dll Library steam_api64.dll (which is needed by x)", null))
+        assertEquals("The game needs steam_api64.dll\nThe game's files are missing", Runner.why("import_dll Library foo.dll (which is needed by x)\nimport_dll Library steam_api64.dll (which is needed by x)", null))
         assertEquals("The game needs steam_api.dll\nThe game's files are missing", Runner.why("import_dll Library steam_api.dll (which is needed by x)", null))
     }
 
@@ -1806,6 +1825,32 @@ class CoreTest {
             assertEquals(listOf("/data/data/$name/files/linux/fex/lib/ld.so", "/data/data/$name/files/linux/fex/lib"), Regex("/data/data/[^\u0000]*").findAll(after).map { it.value.replace(Regex("/+"), "/") }.toList())
             assertTrue(after.endsWith("\u0000end"))
         }
+    }
+
+    @Test fun `a file for ARM is told from one for a PC, whatever it says of itself`() {
+        // A 64-bit .dll with one section at 0x1000 that holds the load configuration.
+        fun dll(machine: Int, arm: Long, size: Int = 312, config: Int = 0x1000) = File(temp.newFolder(), "dxgi.dll").apply {
+            val b = java.nio.ByteBuffer.allocate(0x600).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            b.putShort(0, 0x5a4d).putInt(60, 64).putInt(64, 0x4550).putShort(68, machine.toShort()).putShort(70, 1).putShort(84, 240)
+            b.putShort(88, 0x20b).putInt(88 + 112 + 80, config).putInt(88 + 112 + 84, size)
+            val s = 88 + 240; b.putInt(s + 8, 0x200).putInt(s + 12, 0x1000).putInt(s + 16, 0x200).putInt(s + 20, 0x400)
+            b.putInt(0x400, size).putLong(0x400 + 200, arm)
+            writeBytes(b.array())
+        }
+        fun arm(f: File) = com.directgames.core.ExeInfo.arm(f)
+        assertTrue(arm(dll(0x8664, 0x1803636e0))); assertTrue(arm(dll(0xaa64, 0)))
+        assertFalse(arm(dll(0x8664, 0))); assertFalse(arm(dll(0x8664, 1, size = 148))); assertFalse(arm(dll(0x8664, 1, config = 0)))
+        assertFalse(arm(File(temp.root, "none.dll")))
+        val part = temp.newFolder(); dll(0x8664, 1).copyTo(File(part, "system32/d3d12.dll")); assertTrue(Components.forArm(part)); assertFalse(Components.forArm(temp.newFolder()))
+    }
+
+    @Test fun `a file of the Linux Wine is replaced once`() {
+        val f = File.createTempFile("nsi", null).apply { writeText("old!") }
+        EasyAntiCheat.renew(f, "new!".toByteArray())
+        assertEquals("new!", f.readText())
+        assertTrue(!File(f.path + ".new").exists())
+        f.setLastModified(1000); EasyAntiCheat.renew(f, "new!".toByteArray())
+        assertEquals(1000L, f.lastModified()); f.delete()
     }
 
     @Test fun `a Linux program is told where names are looked up`() {

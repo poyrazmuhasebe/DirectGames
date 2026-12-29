@@ -33,6 +33,7 @@ fun RetroOverlay(a: RetroScreen) = AppTheme {
     Box(Modifier.fillMaxSize()) {
         val game = a.game
         val problem = a.problem
+        if (a.second.open && a.second.swapped) SecondPanel(a)
         if (a.loading || a.leaving || problem != null) {
             DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }
             Backdrop(game.cover.takeIf { it.isFile })
@@ -58,92 +59,76 @@ fun RetroOverlay(a: RetroScreen) = AppTheme {
         }
         a.editor?.let { e -> DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }; EditorPanel(e) }
         a.note?.let { if (!a.loading) Name(it, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 24.dp).background(Color(0xE6121828), RoundedCornerShape(16.dp)).padding(horizontal = 18.dp, vertical = 10.dp), color = Color.White, maxLines = 3, textAlign = TextAlign.Center) }
-        if (a.menu && problem == null) Menu(a)
+        if (a.menu && problem == null && !a.second.open) RetroMenu(a, overGame(a.upright), beside = false)
     }
 }
 
+/** The menu of an old console's game. */
 @Composable
-private fun BoxScope.Menu(a: RetroScreen) {
+fun RetroMenu(a: RetroScreen, modifier: Modifier, beside: Boolean) {
     val game = a.game
     val entry = a.entry ?: return
-    Box(Modifier.fillMaxSize().background(Color(0x88000000)))
-    DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }
     val names = listOf("Game", "Console", "Controls", "Frames", "Picture", "HUD")
     val tab = a.tab.coerceIn(names.indices)
-    fun go(to: Int) { a.tab = to; a.picks.open = null }
     // As in GameOverlay.
     var version by remember { mutableIntStateOf(0) }
-    val list = remember { FocusRequester() }
     var picking by remember { mutableStateOf(false) }
     var cheats by remember { mutableStateOf(false) }
     var keys by remember { mutableStateOf(false) }
     if (picking) LosslessPicker({ picking = false }) { f -> picking = false; a.lossless(f) { it?.let { w -> Toast.makeText(a, w, Toast.LENGTH_LONG).show() } } }
     if (cheats) TextSheet("Cheats", a.cheatsNow, { cheats = false }, lines = 6) { a.cheats(it); cheats = false }
     if (keys) KeysSheet(game.system, a.about, { keys = false }) { ours, theirs -> a.keys(ours, theirs) }
-    FocusFirst(list, tab to a.lost, a.lines[tab].focus)
-    Column(
-        Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp).widthIn(max = 470.dp).fillMaxWidth()
-            .onPreviewKeyEvent { e -> val step = shoulder(e); if (step != 0 && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) go((tab + step + names.size) % names.size); step != 0 }
-            .onFocusChanged { a.selected = it.hasFocus }
-            .background(Color(0xF2121828), RoundedCornerShape(24.dp)).glass(RoundedCornerShape(24.dp), 0.6f).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Name(game.name, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(game.system.short, color = Cyan, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
-            Box(Modifier.size(48.dp).choice(RoundedCornerShape(50)) { a.close() }, contentAlignment = Alignment.Center) { Text("✕", color = Color.White) }
-        }
-        TabRow(names, tab, keys = 1, side = 12.dp) { go(it) }
-        key(tab) {
-            CompositionLocalProvider(LocalPicks provides a.picks, LocalLines provides a.lines[tab]) {
-                Lines(a.places[tab], Modifier.weight(1f, fill = false).focusRequester(list).focusRestorer().focusGroup()) {
-                    (version + a.saved).let {
-                        when (tab) {
-                            0 -> {
-                                Line("Resume") { a.close() }
-                                if (a.saves) {
-                                    Slots(a)
-                                    Line("Save state") { a.save(a.slot) }
-                                    if (a.state("${a.slot}").isFile) Line("Load state") { a.load("${a.slot}") }
-                                    if (a.state(AUTO).isFile) Line("Load where you stopped", id = "auto") { a.load(AUTO) }
-                                }
-                                Pick("Speed", RetroScreen.SPEEDS.map { Option(if (it == 1f) "Normal" else "${if (it % 1 == 0f) "${it.toInt()}" else "$it"}x", it) }, a.speed) { a.speed(it); if (it != 1f) a.quick(it) }
-                                val discs = a.about?.optInt("discs") ?: 0
-                                if (discs > 1) Pick("Disc", (0 until discs).map { Option("Disc ${it + 1}", it) }, a.about?.optInt("disc") ?: 0) { a.disc(it) }
-                                Line("Cheats", if (a.cheatsNow.isEmpty()) "Off" else "On") { cheats = true }
-                                Pick("Volume", percents(0, 25, 50, 75, 100, off = true), a.volumeNow) { a.volume(it); version++ }
-                                Line("Restart the console") { a.reset() }
-                                if (a.logged) Line("Share log") { a.shareLogs() }
-                                Line("Quit game", warn = true) { a.quit() }
-                            }
-                            1 -> {
-                                ForPick(a)
-                                EngineLines(a.core, a.about, { a.now(it.key, it.standard) }) { s, v -> a.set(s, v); version++; if (a.later(s)) a.tell(Words.of("Counts from the next start of the game")) }
-                                Pick("Sound delay", listOf(32, 48, 64, 96, 128, 192).map { Option("$it ms", it) }, a.latencyNow) { a.latency(it); version++ }
-                            }
-                            2 -> {
-                                RetroPadLines(game.system, a.about, { a.device(it) }, { keys = true }, { n, v -> a.value(n, v); version++ }) { port, id -> a.device(port, id); version++ }
-                                ControlLines(Handling.now, a.layout, true, version, { version++ }, { a.redrawButtons() }, { a.editLayout() }, keys = false) { a.layout(it) }
-                            }
-                            3 -> {
-                                ForPick(a)
-                                MadeLines(entry.look, a.adding, { picking = true }) { a.look(it) }
-                                RefreshPick(entry.hz, a.rates) { a.hz(it) }
-                            }
-                            4 -> {
-                                ForPick(a)
-                                Pick("Shape", named(RetroScreen.SHAPES), a.shapeNow) { a.shape(it); version++ }
-                                Pick("Screen", named(RetroScreen.LOOKS), a.lookNow) { a.surfaceLook(it); version++ }
-                                PictureLines(null, entry.look, {}) { a.look(it) }
-                            }
-                            else -> HudLines(a.hudSize, { a.chooseHud(it) }) { a.redrawHud(); version++ }
-                        }
+    MenuFrame(a, game.name, names, tab, { a.tab = it; a.picks.open = null }, modifier, beside, 12.dp, { Text(game.system.short, color = Cyan, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge) }) {
+        (version + a.saved).let {
+            when (tab) {
+                0 -> {
+                    if (a.menu) Line("Resume") { a.close() }
+                    if (a.saves) {
+                        Slots(a)
+                        Line("Save state") { a.save(a.slot) }
+                        if (a.state("${a.slot}").isFile) Line("Load state") { a.load("${a.slot}") }
+                        if (a.state(AUTO).isFile) Line("Load where you stopped", id = "auto") { a.load(AUTO) }
                     }
+                    Pick("Speed", RetroScreen.SPEEDS.map { Option(if (it == 1f) "Normal" else "${if (it % 1 == 0f) "${it.toInt()}" else "$it"}x", it) }, a.speed) { a.speed(it); if (it != 1f) a.quick(it) }
+                    val discs = a.about?.optInt("discs") ?: 0
+                    if (discs > 1) Pick("Disc", (0 until discs).map { Option("Disc ${it + 1}", it) }, a.about?.optInt("disc") ?: 0) { a.disc(it) }
+                    Line("Cheats", if (a.cheatsNow.isEmpty()) "Off" else "On") { cheats = true }
+                    Pick("Volume", percents(0, 25, 50, 75, 100, off = true), a.volumeNow) { a.volume(it); version++ }
+                    Line("Restart the console") { a.reset() }
+                    SecondLines(a)
+                    if (a.logged) Line("Share log") { a.shareLogs() }
+                    Line("Quit game", warn = true) { a.quit() }
                 }
+                1 -> {
+                    ForPick(a)
+                    EngineLines(a.core, a.about, { a.now(it.key, it.standard) }) { s, v -> a.set(s, v); version++; if (a.later(s)) a.tell(Words.of("Counts from the next start of the game")) }
+                    Pick("Sound delay", listOf(32, 48, 64, 96, 128, 192).map { Option("$it ms", it) }, a.latencyNow) { a.latency(it); version++ }
+                }
+                2 -> {
+                    RetroPadLines(game.system, a.about, { a.device(it) }, { keys = true }, { n, v -> a.value(n, v); version++ }) { port, id -> a.device(port, id); version++ }
+                    ControlLines(Handling.now, a.layout, true, version, { version++ }, { a.redrawButtons() }, { a.editLayout() }, keys = false) { a.layout(it) }
+                }
+                3 -> {
+                    ForPick(a)
+                    MadeLines(entry.look, a.adding, { picking = true }) { a.look(it) }
+                    RefreshPick(entry.hz, a.rates) { a.hz(it) }
+                }
+                4 -> {
+                    ForPick(a)
+                    TurnPick(a.turnNow) { a.turn(it); version++ }
+                    Pick("Shape", named(RetroScreen.SHAPES), a.shapeNow) { a.shape(it); version++ }
+                    Pick("Screen", named(RetroScreen.LOOKS), a.lookNow) { a.surfaceLook(it); version++ }
+                    PictureLines(null, entry.look, {}) { a.look(it) }
+                }
+                else -> HudLines(a.hudSize, { a.chooseHud(it) }) { a.redrawHud(); version++ }
             }
         }
     }
 }
+
+/** How the display is held; across unless the user says otherwise. */
+@Composable
+internal fun TurnPick(now: String?, set: (String?) -> Unit) = Pick("Orientation", RetroScreen.TURNS.map { (n, v) -> Option<String?>(n, v) }, now.takeIf { it != "across" }) { set(it) }
 
 /** For whom a change counts. */
 @Composable

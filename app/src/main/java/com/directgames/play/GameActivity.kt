@@ -4,10 +4,12 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -20,14 +22,16 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.Modifier
 import com.directgames.core.*
+import com.directgames.retro.Upright
 import com.directgames.stores.CloudSaves
 import com.directgames.stores.Engine
 import com.directgames.stores.Launch
@@ -42,12 +46,17 @@ import com.directgames.ui.LineMemory
 import com.directgames.ui.ListPlace
 import com.directgames.ui.Note
 import com.directgames.ui.Picks
+import com.directgames.ui.LimitQuick
+import com.directgames.ui.LookQuicks
+import com.directgames.ui.MenuBody
+import com.directgames.ui.Numbers
 import com.directgames.ui.SteamPlace
+import com.directgames.ui.Toast
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 /** One running game, full screen. */
-class GameActivity : ComponentActivity() {
+class GameActivity : PlayScreen() {
     companion object {
         private const val CLOSING = "Closing the game"
 
@@ -58,13 +67,13 @@ class GameActivity : ComponentActivity() {
 
     var game by mutableStateOf<GameEntry?>(null); private set
     var loading by mutableStateOf(true); private set
-    var menu by mutableStateOf(false)
+    override var menu by mutableStateOf(false)
     /** The menu opens again as it was left. */
-    val picks = Picks()
+    override val picks = Picks()
     /** Of the Tasks tab: programs, performance or details. */
     var taskPage by mutableIntStateOf(0)
-    val lines = List(7) { t -> LineMemory(Settings.menuLine(t)) }
-    val places = List(7) { ListPlace() }
+    override val lines = List(7) { t -> LineMemory(Settings.menuLine(t)) }
+    override val places = List(7) { ListPlace() }
     var problem by mutableStateOf<String?>(null); private set
     var hudSize by mutableStateOf(Settings.hud); private set
     var limit by mutableStateOf(0); private set
@@ -73,9 +82,8 @@ class GameActivity : ComponentActivity() {
     val desktop get() = intent.getBooleanExtra("desktop", false)
 
     private lateinit var view: GameView
-    private var hud: Hud? = null
+    override val gameView: View get() = view
     @Volatile private var engine: String? = null
-    private lateinit var cover: ComposeView
     private lateinit var buttons: OnScreen
     private var pads: Pads? = null
     @Volatile private var runner: Runner? = null
@@ -91,7 +99,7 @@ class GameActivity : ComponentActivity() {
     var covered by mutableStateOf(false); private set
     /** Another app is in front, or the display is off. */
     private var away = false
-    private val speed by lazy { Speed(this, { Screen.stats().fps }, { display?.refreshRate ?: 0f }) { allowed } }
+    private val speed by lazy { Speed(this, { Screen.stats().fps }, { second.display?.refreshRate ?: 0f }) { allowed } }
     private var relative = false
     private val ui = Handler(Looper.getMainLooper())
 
@@ -102,6 +110,7 @@ class GameActivity : ComponentActivity() {
         if (entry == null) { finish(); return }
         game = entry
         Handling.now = Handling.of(entry)
+        turnTo()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setDecorFitsSystemWindows(false)
         view = GameView(this).apply {
@@ -113,7 +122,7 @@ class GameActivity : ComponentActivity() {
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(h: SurfaceHolder) {}
                 override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {
-                    this@GameActivity.getDisplay()?.let { Screen.turn(it.rotation) }
+                    second.display?.let { Screen.turn(it.rotation) }
                     Screen.surface(h.surface, width, height)
                 }
                 override fun surfaceDestroyed(h: SurfaceHolder) = Screen.surface(null, 0, 0)
@@ -124,33 +133,32 @@ class GameActivity : ComponentActivity() {
         }
         buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { relative || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { pads?.release(); buttons.release(); menu = true }
         buttons.layout = Layout.of(entry.layout)
+        buttons.other = { layout(if (buttons.layout.pad) Layout.KEYS else Layout.PAD) }
         buttons.visibility = View.GONE
-        cover = ComposeView(this).apply { setContent { GameOverlay(this@GameActivity) } }
         val counter = Hud(this, Phone.current.shortName, Components.chosen(PartType.WINE, entry.parts[PartType.WINE])?.name ?: "", entry.hudPlace ?: Settings.hudPlace) { x, y ->
             // Each game keeps its own place; a new game starts with the last one.
-            Settings.hudPlace = x to y
-            keep { it.copy(hudPlace = x to y) }
+            if (upright) Settings.hudUp = x to y
+            else { Settings.hudPlace = x to y; keep { it.copy(hudPlace = x to y) } }
         }
         counter.holder.visibility = View.GONE
         hud = counter
-        setContentView(FrameLayout(this).apply {
+        lay(FrameLayout(this).apply {
             addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(buttons, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(counter.holder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(cover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        })
+            addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) { stood(r - l, b - t); post { fit() } } }
+        }) { GameOverlay(this) }
         view.requestFocus()
 
-        val (w, h) = Runner.size(entry).split('x').map { it.toInt() }
-        val now = display?.mode
-        modes = display?.supportedModes.orEmpty().filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now.physicalHeight }
+        val (w, h) = points
+        modes = readModes()
         val hz = rates.max()
         if (!Screen.start(Runner.SOCKET, w, h, hz, Hdr.nits(this))) { problem = "The screen could not be started"; loading = false; return }
         limit = entry.limit ?: Settings.limit
         getSystemService(DisplayManager::class.java).registerDisplayListener(watcher, ui)
         clip.addPrimaryClipChangedListener(clipChanged)
         pace()
-        Screen.shape(entry.shape)
+        Screen.shape(pressed(entry.shape))
         options(entry)
         applyLook(entry)
         if (entry.origin?.store == StoreId.STEAM || entry.origin?.store == StoreId.GOG) Engine.listeners += news
@@ -319,8 +327,8 @@ class GameActivity : ComponentActivity() {
 
     fun tasks() = runner?.tasks().orEmpty()
     private val metrics by lazy { com.winlator.star.widget.HudMetrics(applicationContext) }
-    fun load(): com.directgames.core.Load {
-        val s = metrics.snapshot()
+    fun load() = load(metrics.snapshot())
+    private fun load(s: com.winlator.star.widget.HudMetrics.Snapshot): com.directgames.core.Load {
         val n = maxOf(s.perCoreClockMhz.size, Runtime.getRuntime().availableProcessors())
         val cores = runner?.cores(n)
         return com.directgames.core.Load(
@@ -329,6 +337,80 @@ class GameActivity : ComponentActivity() {
             tasks().sumOf { it.memory }, s.ramUsedBytes shr 20, s.ramTotalBytes shr 20,
         )
     }
+    // ---- held upright: the picture at the top, the buttons below it (as in retro/RetroScreen.kt)
+
+    var upright by mutableStateOf(false); private set
+    /** The size the game was started with. */
+    private val points by lazy { Runner.size(game!!).split('x').map { it.toInt() }.let { it[0] to it[1] } }
+    private val dp get() = resources.displayMetrics.density
+    /** Where the picture ends, in dp. */
+    private var end = 0f
+    private var hudAt = -1f
+
+    fun turn(v: String?) { keep { it.copy(turn = v) }; turnTo() }
+    private fun turnTo() { requestedOrientation = when (Runner.turn(game)) { "auto" -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER; "up" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT; else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE } }
+
+    private fun buttonsNow(): Layout = if (!upright) Layout.of(game?.layout) else when (val l = game?.layoutUp) { null, Layout.PAD -> Upright.pc { end }; Layout.KEYS -> Upright.pcKeys { end }; else -> Layout.of(l).takeIf { it.own } ?: Upright.pc { end } }
+
+    private fun stood(w: Int, h: Int) {
+        val now = h > w; if (now == upright) return
+        upright = now
+        pads?.release(); buttons.release(); pads?.screen(null)
+        buttons.layout = buttonsNow()
+        if (now) buttons.picture = view
+        hudAt = -1f
+        if (!now) hud?.turn(game?.hudPlace ?: Settings.hudPlace) else Settings.hudUp?.let { hud?.turn(it) }
+    }
+
+    private fun fit() {
+        val w = stage.width; val h = stage.height
+        if (w <= 0 || h <= 0) return
+        val p = view.layoutParams as FrameLayout.LayoutParams
+        val ratio = GameEntry.ratio(game?.shape)
+        if (!upright) {
+            val (a, b) = if (ratio == null) MATCH_PARENT to MATCH_PARENT else if (w > h * ratio) (h * ratio).roundToInt() to h else w to (w / ratio).roundToInt()
+            if (p.width != a || p.height != b || p.topMargin != 0) view.layoutParams = p.apply { width = a; height = b; topMargin = 0; gravity = Gravity.CENTER }
+            buttons.picture = if (ratio == null) null else view
+            return
+        }
+        val top = stage.rootWindowInsets?.displayCutout?.safeInsetTop ?: 0
+        // A controller needs no room; on the screen the buttons get theirs first.
+        val size = Handling.now.touchSize / 100f
+        val room = if (buttons.visibility == View.VISIBLE) ((if (buttons.layout.pad) Upright.pc.room(w / dp, size) else keysUpRoom(w / dp, size)) * dp).roundToInt() else 0
+        val free = (h - top - room).coerceAtLeast(h / 3)
+        val a = ratio ?: if (game?.shape == 0) points.first.toFloat() / points.second else null
+        val whole = if (a == null) free else (w / a).roundToInt()
+        val high = minOf(whole, free)
+        val wide = if (a != null && whole > free) (free * a).roundToInt() else w
+        if (p.width != wide || p.height != high || p.topMargin != top) view.layoutParams = p.apply { width = wide; height = high; topMargin = top; gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL }
+        val low = (top + high) / dp
+        if (low != end) { end = low; buttons.build() }
+        // Its own place upright: below the picture where the buttons leave room, else in the corner.
+        if (Settings.hudUp == null) { val shown = buttons.visibility == View.VISIBLE; val y = if ((!shown || buttons.layout.pad) && Upright.gap((h - top - high - room) / dp, shown) > 84) top + high + 8 * dp else top + 4 * dp; if (y != hudAt) { hudAt = y; hud?.turn(4 * dp to y) } }
+    }
+
+    // ---- the other screen
+
+    override fun closeMenu() { menu = false }
+    override val busy get() = loading || problem != null || editor != null || tuner != null
+    override val halted get() = paused
+    override fun goOn() = resume()
+    override val art get() = game?.let { it.art.takeIf { f -> f.isFile } ?: it.picture() }
+    override fun reading() = Screen.stats().let { (if (it.made) it.shown else it.fps) to it.slowMs }
+    override fun numbers(): Numbers { val s = metrics.snapshot(); return Numbers.of(s, load(s).busy) }
+    @Composable override fun MenuHere(modifier: Modifier) = MenuBody(this, modifier, beside = true)
+    @Composable override fun Switches(row: RowScope, more: (String) -> Unit) = with(row) {
+        LimitQuick(limits(), allowed, { more("Frames") }) { choose(it) }
+        LookQuicks(game?.look ?: Look(), more) { look(it) }
+    }
+
+    /** The frame limits that make sense now, "none" first where there may be none. */
+    fun limits(): List<Int> {
+        val g = game ?: return listOf(0)
+        val usable = rates.filter { it.roundToInt() == g.hz }.ifEmpty { rates }
+        return if (g.look.making) Pace.steps(g.look.times, usable).map { it.fps } else listOf(0) + Pace.limits(usable)
+    }
+
     /** The cores the running game is on, null = all. */
     var coresUsed by mutableStateOf<List<Int>?>(null); private set
     fun automaticCores() = game?.copy(cores = null)?.let { com.directgames.core.Cores.plan(it)?.cores } ?: com.directgames.core.CpuCores.read().map { it.index }
@@ -345,10 +427,10 @@ class GameActivity : ComponentActivity() {
     /** What the game runs with. */
     fun facts(): List<Pair<String, String>> {
         val s = Screen.stats()
-        val screen = window.decorView.let { "${it.width} × ${it.height}" }
+        val screen = view.let { "${it.width} × ${it.height}" }
         return listOfNotNull(
             if (s.games > 0) "Draws with" to Screen.Stats.name(s.api) + if (s.hdr) " HDR" else "" else null,
-            "Resolution" to (if (s.width > 0) "${s.width} × ${s.height} → " else "") + "$screen · ${Math.round(display?.refreshRate ?: 0f)} Hz",
+            "Resolution" to (if (s.width > 0) "${s.width} × ${s.height} → " else "") + "$screen · ${Math.round(second.display?.refreshRate ?: 0f)} Hz",
         ) + runner?.facts.orEmpty()
     }
     fun start(what: List<String>) {
@@ -381,14 +463,15 @@ class GameActivity : ComponentActivity() {
                 else if (fullAt == 0L) {
                     progress = l.at(now - startedAt, there, s.built)
                     if (there && !preparing(s)) { l.done(s.built); progress = 1f; fullAt = now }
-                } else if (now - fullAt >= 250) { loading = false; step = ""; if (!desktop) hud?.holder?.visibility = View.VISIBLE }
+                } else if (now - fullAt >= 250) { loading = false; step = ""; if (!desktop) hudOn = true }
             }
             speed.tell(if (paused || leaving || ending || problem != null) Speed.State.NONE else if (loading) Speed.State.STARTING else Speed.State.PLAYING)
             // What was still starting when the user left.
             if (away) pause()
             showButtons()
             // On the desktop there is nothing to count until a game runs in it.
-            if (desktop && !loading && !paused) hud?.holder?.visibility = if (s.games > 0) View.VISIBLE else View.GONE
+            if (desktop && !loading && !paused) hudOn = s.games > 0
+            dress()
             engine?.let { e ->
                 val label = if (s.made) "$e + ${Look.MADE[game?.look?.made ?: 0]}" else e
                 if (label != shownEngine) { shownEngine = label; hud?.engine(label) }
@@ -396,7 +479,7 @@ class GameActivity : ComponentActivity() {
             relative = s.relative
             pads?.gyro(inGame && !away && !leaving && !ending, display?.rotation ?: 0) { x, y -> Screen.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
             // A game that turns the view with the mouse gets all of it; the menu gets it back.
-            val hold = relative && inGame && hasMouse()
+            val hold = relative && inGame && hasMouse() && !second.swapped
             if (hold != view.hasPointerCapture()) { if (hold) view.requestPointerCapture() else view.releasePointerCapture() }
             if (!away || !paused) ui.postDelayed(this, 100)
         }
@@ -411,7 +494,7 @@ class GameActivity : ComponentActivity() {
         paused = true
         covered = away
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        hud?.holder?.visibility = View.GONE
+        hudOn = false
         hold(true)
     }
 
@@ -420,7 +503,7 @@ class GameActivity : ComponentActivity() {
         paused = false
         covered = false
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        if (!desktop) hud?.holder?.visibility = View.VISIBLE
+        if (!desktop) hudOn = true
         hold(false)
     }
 
@@ -461,8 +544,8 @@ class GameActivity : ComponentActivity() {
     private fun exchange(s: Screen.Stats) {
         if (s.typing != typing) {
             typing = s.typing
-            if (typing > 0) { if (Handling.now.autoKeyboard && inGame && !view.typing && !hasKeys() && System.currentTimeMillis() - pressedAt < 1500) { keyboard(); called = true } }
-            else if (called) { called = false; view.typing = false; getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(view.windowToken, 0) }
+            if (typing > 0) { if (Handling.now.autoKeyboard && inGame && writes?.typing != true && !hasKeys() && System.currentTimeMillis() - pressedAt < 1500) { keyboard(); called = true } }
+            else if (called) { called = false; writes?.typing = false; getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(hand.windowToken, 0) }
         }
         if (s.wanted != wanted) { wanted = s.wanted; clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.let { Screen.paste(it.toString()) } }
         if (s.copies != copies) {
@@ -527,6 +610,13 @@ class GameActivity : ComponentActivity() {
         game?.let(::applyLook)
     }
 
+    override fun moved() {
+        super.moved()
+        modes = readModes()
+        pace()
+        if (inGame) menuInFront(false) else if (menu) { menuPlace.requestFocus(); lost++ }
+    }
+
     private var modes = emptyList<Display.Mode>()
     val rates get() = modes.map { it.refreshRate }.ifEmpty { listOf(60f) }
 
@@ -545,9 +635,9 @@ class GameActivity : ComponentActivity() {
         allowed = fps
         Screen.limit(fps.toFloat())
         val want = Pace.refresh(shown, usable)
-        window.attributes = window.attributes.apply { preferredDisplayModeId = modes.firstOrNull { it.refreshRate == want }?.modeId ?: 0 }
+        prefer(modes.firstOrNull { it.refreshRate == want }?.modeId ?: 0)
         this.shown = shown
-        Screen.refresh(display?.refreshRate ?: want, shown.toFloat())
+        Screen.refresh(second.display?.refreshRate ?: want, shown.toFloat())
     }
 
     private var shown = 0
@@ -556,7 +646,7 @@ class GameActivity : ComponentActivity() {
     private val watcher = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
-        override fun onDisplayChanged(id: Int) { this@GameActivity.getDisplay()?.takeIf { it.displayId == id }?.let { Screen.refresh(it.refreshRate, shown.toFloat()); Screen.turn(it.rotation) } }
+        override fun onDisplayChanged(id: Int) { second.display?.takeIf { it.displayId == id }?.let { Screen.refresh(it.refreshRate, shown.toFloat()); Screen.turn(it.rotation) } }
     }
     /** With pictures made in between, a game's own vsync only costs: one that misses 60 falls to 30 at once. The app keeps the time then. */
     private fun options(g: GameEntry) = Screen.options(if (g.vsync == 0 && g.look.making) 2 else g.vsync, g.graph)
@@ -583,7 +673,11 @@ class GameActivity : ComponentActivity() {
 
     var adding by mutableStateOf(false); private set
 
-    fun shape(v: Int) { keep { it.copy(shape = v) }; Screen.shape(v) }
+    fun shape(v: Int) { keep { it.copy(shape = v) }; Screen.shape(pressed(v)); fit() }
+    /** The view has the shape then, and the picture fills it. */
+    private fun pressed(shape: Int) = if (GameEntry.ratio(shape) != null) 1 else shape
+    /** Counts from the next start: Windows' display keeps its size while a game runs. */
+    fun size(v: String?) { keep { it.copy(size = v) }; Toast.makeText(this, "Counts from the next start of the game", Toast.LENGTH_LONG).show() }
 
     /** The running game draws with OpenGL. */
     var openGl by mutableStateOf(false); private set
@@ -606,20 +700,22 @@ class GameActivity : ComponentActivity() {
     private fun touchButtons() = OnScreen.wanted(Handling.now.touchButtons, InputDevice.getDeviceIds().any { Pads.isPad(InputDevice.getDevice(it)) }) { hasMouse() && hasKeys() }
 
     private fun showButtons() {
-        val want = !loading && !paused && problem == null && tuner == null && (arranging || !menu && OnScreen.fits(desktop, drawing)) && touchButtons()
+        val want = !second.far && !loading && !paused && problem == null && tuner == null && (arranging || !menu && OnScreen.fits(desktop, drawing)) && touchButtons()
         if (want != (buttons.visibility == View.VISIBLE)) {
             if (!want) buttons.release()
             buttons.visibility = if (want) View.VISIBLE else View.GONE
+            // While the menu is open the picture stays as it is.
+            if (upright && !menu) fit()
         }
         val used = want || menu && touching && Handling.now.touchButtons != "off"
         if (used != touching) { touching = used; if (!used) pads?.screen(null) }
     }
 
-    fun redrawButtons() = buttons.build()
+    fun redrawButtons() { if (upright) fit(); buttons.build() }
 
     /** Which buttons are on the screen in this game. */
-    val layout get() = game?.layout
-    fun layout(id: String?) { buttons.release(); pads?.screen(null); keep { it.copy(layout = id) }; buttons.layout = Layout.of(id) }
+    val layout get() = if (upright) game?.layoutUp ?: Layout.PAD else game?.layout
+    fun layout(id: String?) { buttons.release(); pads?.screen(null); keep { if (upright) it.copy(layoutUp = id) else it.copy(layout = id) }; buttons.layout = buttonsNow(); if (upright) fit() }
 
     /** The buttons are being changed. */
     var editor by mutableStateOf<LayoutEditor?>(null); private set
@@ -706,12 +802,12 @@ class GameActivity : ComponentActivity() {
         pads?.force(null)
     }
 
-    fun stopMeasuring() { if (tunerStep == Tuner.Step.WATCH) endWatching(); pads?.force(null); tuner = null; showButtons(); view.requestFocus() }
+    fun stopMeasuring() { if (tunerStep == Tuner.Step.WATCH) endWatching(); pads?.force(null); tuner = null; showButtons(); hand.requestFocus() }
 
     fun editLayout() {
         menu = false
         val (w, h) = buttons.sizeDp
-        val l = Layout.of(game?.layout)
+        val l = buttons.layout
         if (!l.own && w > 0) layout(Layout.copy(l, w, h).id)
         editor = LayoutEditor(buttons) { editor = null; showButtons() }
         showButtons()
@@ -720,10 +816,10 @@ class GameActivity : ComponentActivity() {
     fun keyboard() {
         menu = false
         menuInFront(false)
-        view.requestFocus()
-        view.typing = true
+        hand.requestFocus()
+        writes?.typing = true
         called = false
-        getSystemService(InputMethodManager::class.java).let { it.restartInput(view); it.showSoftInput(view, 0) }
+        getSystemService(InputMethodManager::class.java).let { it.restartInput(hand); it.showSoftInput(hand, 0) }
     }
 
     private fun closing() {
@@ -731,7 +827,7 @@ class GameActivity : ComponentActivity() {
         leaving = true
         loading = true
         step = CLOSING
-        hud?.holder?.visibility = View.GONE
+        hudOn = false
     }
 
     fun quit() {
@@ -747,7 +843,7 @@ class GameActivity : ComponentActivity() {
             r?.record?.dir?.let { d -> runCatching { java.io.File(d, "programs.txt").writeText("When it was closed\n\n" + r.doing()) } }
             // First politely, so that the game can save.
             Screen.close()
-            ui.post { hud?.holder?.visibility = View.GONE }
+            ui.post { hudOn = false }
             // One that goes on drawing does not mean to end (it may ask first). One that draws nothing any
             // more is on its way: it writes its settings and saves, often after its window has gone.
             val t = System.currentTimeMillis()
@@ -796,19 +892,17 @@ class GameActivity : ComponentActivity() {
     private val inGame get() = !menu && !paused && problem == null && editor == null && tuner == null && !loading
 
     /** Something in the menu is selected; [lost] goes up when a button finds nothing selected. */
-    var selected = false
-    var lost by mutableIntStateOf(0); private set
+    override var selected = false
+    override var lost by mutableIntStateOf(0); private set
 
     /**
      * While the menu is open the game's view must not take the buttons: after a screenshot or a
      * touch Android gives them to the first view that wants them.
      */
-    fun menuInFront(open: Boolean) {
-        view.isFocusable = !open
-        view.isFocusableInTouchMode = !open
-        if (open) cover.requestFocus() else {
+    override fun menuInFront(open: Boolean) {
+        keysTo(open)
+        if (!open) {
             selected = false
-            view.requestFocus()
             lines.forEachIndexed { t, l -> l.last?.let { if (it != Settings.menuLine(t)) Settings.setMenuLine(t, it) } }
         }
     }
@@ -833,7 +927,7 @@ class GameActivity : ComponentActivity() {
         }
         // The button in the middle of a controller; games hardly ever hear of it.
         if (e.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
-            if (!down && inGame) { pads?.release(); menu = true } else if (!down && menu) { picks.open = null; menu = false; view.requestFocus() }
+            if (!down && inGame) { pads?.release(); menu = true } else if (!down && menu) { picks.open = null; menu = false; hand.requestFocus() }
             return true
         }
         if (!inGame) {
@@ -850,16 +944,18 @@ class GameActivity : ComponentActivity() {
                 return true
             }
             editor?.let { ed -> if (e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_BUTTON_B) { if (e.action == KeyEvent.ACTION_UP) ed.done(); return true } }
+            if (sheetThere) return second.press(e)
             if (menu && down && e.repeatCount == 0 && (e.keyCode == KeyEvent.KEYCODE_BUTTON_B || e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_ESCAPE)) {
-                if (picks.open != null) picks.open = null else { menu = false; view.requestFocus() }
+                if (picks.open != null) picks.open = null else { menu = false; hand.requestFocus() }
                 return true
             }
             if (paused && (e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_BUTTON_B)) { if (e.action == KeyEvent.ACTION_UP) resume(); return true }
             // A touch or a screenshot takes the selection away; the next button brings it back to the same line.
             if (!selected && Pads.isPad(e.device)) {
-                if (down && e.repeatCount == 0) { cover.requestFocus(); lost++ }
+                if (down && e.repeatCount == 0) { menuPlace.requestFocus(); lost++ }
                 return true
             }
+            if (menuThere(e)) return second.press(e)
             return super.dispatchKeyEvent(e)
         }
         when (e.keyCode) {

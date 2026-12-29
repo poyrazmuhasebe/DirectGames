@@ -38,6 +38,7 @@ DOOR(jstring, run)(JNIEnv* e, jclass, jstring core, jstring game, jstring system
 }
 DOOR(void, stop)(JNIEnv*, jclass) { host::stop(); }
 DOOR(void, surface)(JNIEnv* e, jclass, jobject s) { host::window(s ? ANativeWindow_fromSurface(e, s) : nullptr); }
+DOOR(void, other)(JNIEnv* e, jclass, jobject s) { host::other(s ? ANativeWindow_fromSurface(e, s) : nullptr); }
 DOOR(void, pad)(JNIEnv*, jclass, jint p, jint b, jfloat a, jfloat c, jfloat d, jfloat f, jfloat l, jfloat r) { host::pad(p, b, a, c, d, f, l, r); }
 DOOR(void, pointer)(JNIEnv*, jclass, jfloat x, jfloat y, jboolean d) { host::pointer(x, y, d); }
 DOOR(void, mouse)(JNIEnv*, jclass, jfloat x, jfloat y, jint b) { host::mouse(x, y, b); }

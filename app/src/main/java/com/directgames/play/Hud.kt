@@ -11,11 +11,15 @@ import com.winlator.star.widget.fusionhud.FusionHudView
 import com.winlator.star.widget.fusionhud.FusionSize
 
 /** Our FusionHUD (github.com/The412Banner/FusionHUD), fed with the times frames really appeared. */
-class Hud(context: Context, gpu: String, wine: String, private val place: Pair<Float, Float>?, moved: (Float, Float) -> Unit) {
+class Hud(context: Context, gpu: String, wine: String, private var place: Pair<Float, Float>?, moved: (Float, Float) -> Unit) {
     private val times = DisplayTimes()
     val holder = FrameLayout(context)
     private val view: FusionHudView
     private var placed = false
+    private var guest = false
+
+    /** The game went to another screen, [guest] = not the one the HUD was placed on: there it stays wholly in sight, and its place is not kept. */
+    fun again(guest: Boolean) { if (guest == this.guest) return; this.guest = guest; placed = false; view.requestLayout() }
 
     init {
         AppThemeState.setCurrentAccentArgb(0xFF22D3EE.toInt())
@@ -27,7 +31,7 @@ class Hud(context: Context, gpu: String, wine: String, private val place: Pair<F
             setDisplayServer("Direct")
             setOnSizeCycledListener { Settings.hud = it }
             setOnLockChangedListener { Settings.hudLocked = it }
-            setOnMovedListener { x, y -> placed = true; moved(x, y) }
+            setOnMovedListener { x, y -> placed = true; if (!guest) { place = x to y; moved(x, y) } }
         }
         holder.addView(view, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
         holder.clipChildren = false
@@ -35,13 +39,19 @@ class Hud(context: Context, gpu: String, wine: String, private val place: Pair<F
         view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!placed && holder.width > 0 && view.width > 0) {
                 placed = true
-                place?.let { (x, y) -> view.x = seen(x, holder.width, view.width); view.y = seen(y, holder.height, view.height) }
+                if (guest) {
+                    val (x, y) = place ?: (view.x to view.y)
+                    view.x = x.coerceIn(0f, maxOf(0f, holder.width - view.width.toFloat())); view.y = y.coerceIn(0f, maxOf(0f, holder.height - view.height.toFloat()))
+                } else place?.let { (x, y) -> view.x = seen(x, holder.width, view.width); view.y = seen(y, holder.height, view.height) }
             }
         }
         apply()
     }
 
     fun read(s: Screen.Stats) = times.set(if (s.made) s.shown else s.fps, s.frames, s.slowMs, s.slow01Ms, s.slow001Ms)
+
+    /** To its place on a display that has been turned. */
+    fun turn(to: Pair<Float, Float>?) { place = to ?: (0f to 0f); placed = false; view.requestLayout() }
 
     fun engine(label: String) = view.setEngineLabel(label)
 

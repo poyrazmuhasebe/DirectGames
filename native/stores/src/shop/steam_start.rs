@@ -122,6 +122,7 @@ pub fn lite(start: &mut Start, me: &Account, game: &Game, social: bool, port: Op
     let program = program.strip_prefix(&start.folder).map_err(|_| says("The game's program is not in its folder"))?.to_string_lossy().replace('/', "\\");
     write(&start.drive_c().join(format!("{}.spec", game.app)), &format!("{STEAM}\\steamapps\\common\\{folder}\\{program}\n{}\n", game.app))?;
     let _ = fs::create_dir_all(events(start));
+    let others = others(&start.folder, program.rsplit('\\').next().unwrap_or_default());
 
     let mut env = |k: &str, v: String| start.env.push((k.into(), v));
     env("PROTON_DISABLE_LSTEAMCLIENT", "1".into());
@@ -132,6 +133,13 @@ pub fn lite(start: &mut Start, me: &Account, game: &Game, social: bool, port: Op
     if offline { env("WN_STEAM_OFFLINE", "1".into()); }
     env("WN_STEAM_GAMEEXE_FILE", format!("C:\\{}.spec", game.app));
     env("WN_STEAM_APPINFO_WAIT_MS", "4000".into());
+    // The program Steam knows may only start the real one and end (Easy Anti-Cheat's starter does). The agent stays
+    // signed in while one of these runs; it was made for EA's app, whose licences it would throw away: ours stay.
+    if !others.is_empty() {
+        env("WN_STEAM_LAUNCH_CHAIN", others.join(";"));
+        env("WN_STEAM_CHAIN_WAIT_S", "86400".into());
+        env("WN_EA_LICENCE_MAX_AGE_S", "-1".into());
+    }
     env("WN_STEAM_VAC", if game.vac { "1" } else { "0" }.into());
     env("WN_STEAM_LANGUAGE", game.language.clone());
     if !game.depots.is_empty() { env("WN_STEAM_DEPOTS", game.depots.clone()); }
@@ -180,6 +188,29 @@ fn starter(folder: &Path, exe: &Path) -> PathBuf {
         }
     }
     exe.into()
+}
+
+/// The game's other programs, without those that only help or install.
+fn others(folder: &Path, program: &str) -> Vec<String> {
+    const NOT: [&str; 17] = ["crash", "report", "setup", "install", "unins", "redist", "vc_", "vcredist", "dotnet", "directx", "dxweb", "helper", "subprocess", "webhelper", "updat", "easyanticheat", "beservice"];
+    fn go(d: &Path, deep: u8, left: &mut u32, out: &mut std::collections::BTreeSet<String>) {
+        let mut folders = Vec::new();
+        for e in fs::read_dir(d).into_iter().flatten().flatten() {
+            if *left == 0 { return; }
+            *left -= 1;
+            let n = e.file_name().to_string_lossy().to_string();
+            match e.file_type() {
+                Ok(t) if t.is_dir() => folders.push(e.path()),
+                Ok(t) if t.is_file() && n.to_lowercase().ends_with(".exe") => { out.insert(n); }
+                _ => {}
+            }
+        }
+        if deep > 0 { for f in folders { go(&f, deep - 1, left, out); } }
+    }
+    let mut out = Default::default();
+    // Unreal's games lie three folders down. A game of very many files is not read to its end.
+    go(folder, 3, &mut 6000, &mut out);
+    out.into_iter().filter(|n| { let l = n.to_lowercase(); l != program.to_lowercase() && !n.contains([';', ',']) && !NOT.iter().any(|x| l.contains(x)) }).take(24).collect()
 }
 
 /// Sets one value in Steam's text format, making the blocks on the way when they are missing.
@@ -467,6 +498,20 @@ mod tests {
         // A second start changes nothing and does not fail.
         lite(&mut s, &me, &g, true, None, &Quiet::default()).unwrap();
         assert_eq!(fs::read_to_string(steam.join("userdata/77/config/localconfig.vdf")).unwrap(), own);
+    }
+
+    #[test]
+    fn steam_stays_for_the_program_the_starter_starts() {
+        let (mut s, g, _) = game();
+        let me = Account { name: "player".into(), id: 76561197960265728 + 77, token: "secret".into() };
+        for n in ["Real/Binaries/Win64/Real-Win64-Shipping.exe", "Real/Binaries/Win64/CrashReportClient.exe", "EasyAntiCheat/EasyAntiCheat_EOS_Setup.exe", "a;b.exe", "1/2/3/4/deep.exe"] {
+            let f = s.folder.join(n); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, "exe").unwrap();
+        }
+        lite(&mut s, &me, &g, true, None, &Quiet::default()).unwrap();
+        // game.exe is the one Steam starts.
+        assert!(s.env.contains(&("WN_STEAM_LAUNCH_CHAIN".into(), "Game_x64.exe;Real-Win64-Shipping.exe".into())), "{:?}", s.env);
+        assert!(s.env.contains(&("WN_EA_LICENCE_MAX_AGE_S".into(), "-1".into())));
+        assert!(others(&s.folder.join("nothing"), "x.exe").is_empty());
     }
 
     #[test]

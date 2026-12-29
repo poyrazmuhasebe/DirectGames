@@ -22,6 +22,19 @@ class ExeInfo private constructor(val is64: Boolean, val product: String?, val i
             }
         }.getOrNull()
 
+        /**
+         * Whether it holds commands for ARM. ARM64EC files say x86-64 of themselves, so that x86-64 programs take them;
+         * what gives them away is the word on their ARM half in the load configuration (CHPEMetadataPointer).
+         */
+        fun arm(f: File): Boolean = runCatching {
+            RandomAccessFile(f, "r").use { r ->
+                val h = header(r)?.takeIf { it.is64 } ?: return false
+                if (machine(f) == "ARM64") return true
+                val at = h.offset(h.config)?.takeIf { h.config != 0L } ?: return false
+                bytes(r, at, 4).getInt(0) >= 208 && bytes(r, at + 200, 8).getLong(0) != 0L
+            }
+        }.getOrDefault(false)
+
         fun read(f: File): ExeInfo? = runCatching {
             RandomAccessFile(f, "r").use { r ->
                 val h = header(r) ?: return null
@@ -31,7 +44,7 @@ class ExeInfo private constructor(val is64: Boolean, val product: String?, val i
         }.getOrNull()
 
         private class Section(val address: Long, val size: Long, val offset: Long)
-        private class Header(val is64: Boolean, val resource: Long, val imports: Long, val delayed: Long, val dotNet: Boolean, val sections: List<Section>) {
+        private class Header(val is64: Boolean, val resource: Long, val imports: Long, val delayed: Long, val config: Long, val dotNet: Boolean, val sections: List<Section>) {
             fun offset(address: Long) = sections.firstOrNull { address >= it.address && address < it.address + it.size }?.let { it.offset + address - it.address }
         }
 
@@ -54,13 +67,13 @@ class ExeInfo private constructor(val is64: Boolean, val product: String?, val i
             val optional = h.getShort(20).toInt() and 0xffff
             val o = bytes(r, pe + 24, optional)
             val is64 = o.getShort(0).toInt() == 0x20b
-            // The list of tables: 1 = imports, 2 = resources, 13 = imports loaded later, 14 = .NET.
+            // The list of tables: 1 = imports, 2 = resources, 10 = load configuration, 13 = imports loaded later, 14 = .NET.
             fun table(n: Int): Long { val at = (if (is64) 112 else 96) + n * 8; return if (optional >= at + 8) o.getInt(at).toLong() and 0xffffffffL else 0 }
             val list = (0 until sections).map { i ->
                 val s = bytes(r, pe + 24 + optional + 40L * i, 40)
                 Section(s.getInt(12).toLong() and 0xffffffffL, maxOf(s.getInt(8), s.getInt(16)).toLong() and 0xffffffffL, s.getInt(20).toLong() and 0xffffffffL)
             }
-            return Header(is64, table(2), table(1), table(13), table(14) != 0L, list)
+            return Header(is64, table(2), table(1), table(13), table(10), table(14) != 0L, list)
         }
 
         /** The .dll files a program names, in lower case. */

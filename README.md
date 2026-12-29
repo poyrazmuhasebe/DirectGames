@@ -31,11 +31,11 @@ DirectGames is an Android app that plays Windows games, games for Macs with Appl
 
 ## 📌 About
 
-> **A side project and an experiment.** DirectGames is an attempt at a lightweight emulator that is simple for everyone: new users can pick a game and play, advanced users can still change what they like, and it stays easy on the device's storage. It is developed next to other projects, so expect rough edges and changes.
+> **A side project and an experiment.** DirectGames is an attempt at a lightweight emulator that is simple for everyone: new users can pick a game and play, advanced users can still change what they like, and it stays easy on the device's storage. It is developed next to other projects, so expect rough edges and changes. [Where it comes from](docs/ORIGINS.md) is told on a page of its own.
 
 It needs Android 11 or newer on a 64-bit ARM phone or handheld. It is an early version. Most testing has been on Snapdragon devices; on Mali phones a handful of games is known to run.
 
-**Download:** the newest version is under [Releases](../../releases/latest), 109 MB. It goes over an earlier version; games and settings stay. After that the app finds new versions by itself.
+**Download:** the newest version is under [Releases](../../releases/latest), 110 MB. It goes over an earlier version; games and settings stay. After that the app finds new versions by itself.
 
 <details>
 <summary><b>The files with another name at the end</b> (tap to expand)</summary>
@@ -49,7 +49,7 @@ Some phones give full speed only to games and test programs they know by name. T
 ## 📖 Contents
 
 - [📌 About](#-about)
-- [🆕 What's new in 0.8.1](#-whats-new-in-081)
+- [🆕 What's new in 0.8.2](#-whats-new-in-082)
 - [📸 Screenshots](#-screenshots)
 - [✨ Highlights](#-highlights)
 - [📋 What it can do](#-what-it-can-do)
@@ -64,16 +64,16 @@ Some phones give full speed only to games and test programs they know by name. T
 
 ---
 
-## 🆕 What's new in 0.8.1
+## 🆕 What's new in 0.8.2
 
-- New Retro tab: your own games of 34 consoles, up to the PlayStation 2 and the Wii
-- Pick your folder once: games, covers and BIOS files are found by themselves
-- The same menu, HUD, upscaling and frame generation as your other games
-- Saved states with pictures, and your place is kept when you leave a game
-- Saves of old consoles stand in the Saves tab, with backups
-- A tap on the app's icon brings you back to the open game
+- Retro as a shelf: the chosen console large behind the page, with pictures of your own
+- PlayStation 2: right pictures on Snapdragon, and up to twice as fast at high settings
+- Steam games with Easy Anti-Cheat start on more phones, and Steam stays signed in
+- A controller's buttons and sticks can press keys and move the mouse
+- Your list of games survives a sudden restart of the phone
+- Share log in the menu of every game
 
-All of it, with pictures: [release 0.8.1](https://github.com/The412Banner/DirectGames/releases/tag/v0.8.1). Earlier versions are under [Releases](https://github.com/The412Banner/DirectGames/releases).
+All of it, with pictures: [release 0.8.2](https://github.com/The412Banner/DirectGames/releases/tag/v0.8.2). Earlier versions are under [Releases](https://github.com/The412Banner/DirectGames/releases).
 
 ---
 
@@ -82,15 +82,17 @@ All of it, with pictures: [release 0.8.1](https://github.com/The412Banner/Direct
 | | |
 |---|---|
 | ![The library](docs/screenshots/library.jpg)<br>Library in the Rows layout: games of all stores, your own and an Android port | ![A game's page](docs/screenshots/page.jpg)<br>A game's own page: Stream, Install or Play |
-| ![Retro](docs/screenshots/retro.jpg)<br>Retro: your own games of old consoles, a tile for each console | ![A PlayStation 2 game](docs/screenshots/retro-game.jpg)<br>San Andreas for the PlayStation 2, with frame generation |
+| ![Retro](docs/screenshots/retro-shelf.jpg)<br>Retro: your own games of old consoles, on a shelf | ![A PlayStation 2 game](docs/screenshots/retro-game.jpg)<br>San Andreas for the PlayStation 2, with frame generation |
 | ![GTA Online](docs/screenshots/gta-online.jpg)<br>GTA Online with the HUD on top | [![Rocket League, video](docs/screenshots/rocket-league-video.jpg)](https://youtu.be/oOa3WpRc6QQ)<br>Rocket League, online with Easy Anti-Cheat ([video](https://youtu.be/oOa3WpRc6QQ)) |
 
 <details>
-<summary><b>📸 20 more pictures</b> (tap to expand)</summary>
+<summary><b>📸 24 more pictures</b> (tap to expand)</summary>
 
 | | |
 |---|---|
 | ![The menu in a Retro game](docs/screenshots/retro-menu.jpg)<br>The menu inside a game, with saved places | ![Saves of old consoles](docs/screenshots/retro-saves.jpg)<br>Saves of old consoles, with backups |
+| ![Retro as tiles](docs/screenshots/retro.jpg)<br>Retro as tiles, one for each console | ![The driver of a console](docs/screenshots/retro-driver.jpg)<br>A console's engine and graphics driver |
+| ![Buttons as keys](docs/screenshots/keys.jpg)<br>A controller's buttons as keys | ![Share log](docs/screenshots/share-log.jpg)<br>A game's own options, with Share log |
 | ![Recomps](docs/screenshots/recomps.jpg)<br>Recomps (experimental): Android ports of PC games, your own first | ![A port's page](docs/screenshots/port.jpg)<br>A port with its app and the files of your game |
 | ![Layouts](docs/screenshots/layouts.jpg)<br>Five layouts, one for each way you hold it | ![Graphics cards](docs/screenshots/card.jpg)<br>The graphics card games see |
 | ![The Xbox list](docs/screenshots/xbox.jpg)<br>The whole Xbox library, also what is only streamed | ![Stores](docs/screenshots/stores.jpg)<br>The stores (Steam and Epic Games stand above), with the sign-ins of EA, Ubisoft and Rockstar; account names covered |
@@ -146,7 +148,7 @@ Tap a line to open it.
 - Games see the same computer at every start, on any network, so that copy protections do not count your phone as a new one
 - GOG multiplayer, stats and achievements with the store's sign-in
 - Steam and GOG beside the game: friends, chat and achievements in the in-game menu, and a card over the game when an achievement unlocks or a message comes
-- Steam games start with SteamLite (a small Steam that runs beside the game), online or in Steam's own offline mode, or with Goldberg; guides are in the game's menu
+- Steam games start with SteamLite (a small Steam that runs beside the game and stays signed in until the game has really ended), online or in Steam's own offline mode, or with Goldberg; guides are in the game's menu
 - Rockstar's games from Steam ask for *Steam* or *Rockstar only* instead; both use the same saves. Grand Theft Auto V has *GTA Online* as a third choice, always with Steam
 - A BattlEye switch for games that bring it (a game's options > System); it is on by itself for Unturned
 - Games with Easy Anti-Cheat ask once before the first start, then everything is set up by itself (Snapdragon with Adreno 600 and newer, signed in to Steam)
@@ -166,11 +168,12 @@ Tap a line to open it.
 <summary><b>🎮 Retro</b></summary>
 
 - Add one folder with all your games, or the folder of a single console; games, BIOS files and covers are found by themselves, also in .zip and .7z files
-- Each console as a tile, its games behind it; what was played, search, upright and sideways
+- Consoles as tiles or on a shelf with a large picture of the chosen one, and a cover and background of your own for each; their games behind them, what was played, search, upright and sideways
 - Settings for each console and each game, before and while playing: a short list first, everything the engine offers one step further
 - The menu, HUD, upscaling, effects and frame generation of the other games; frame generation leaves out pictures a console shows twice
 - Saved states with pictures, the last place kept when you leave, fast forward (Select + R1), cheats, changing discs
 - Saves and memory cards in the Saves tab, console by console, with automatic backups; they stay when the app is removed
+- A choice of graphics driver for PlayStation 1 and 2, PSP, GameCube, Wii and Dreamcast: ours, the phone's own, or one you bring in
 - Buttons to assign for each console, the controller that is plugged in (such as Wii Remote with Nunchuk), touch for the Nintendo DS
 - Looks for the picture: sharp, smooth, tube TV, handheld display, old TV cable
 
@@ -229,7 +232,7 @@ Tap a line to open it.
 
 ## ⚡ Speed
 
-AIO Graphics Test's cube at 1280x720 on an AYN Odin 3 Portal, frames a second, the same driver and DirectX parts in both versions. The way to the display is the same from 0.7 to 0.8.1:
+AIO Graphics Test's cube at 1280x720 on an AYN Odin 3 Portal, frames a second, the same driver and DirectX parts in both versions. The way to the display is the same from 0.7 to 0.8.2:
 
 | | 0.6 | 0.7 and later |
 |---|---|---|
@@ -272,10 +275,10 @@ What is only for Mali is not shown on other phones.
 | Phone with Adreno 725 (Snapdragon), from a tester | Crysis 3 with gyro and frame generation |
 | Mali, from testers' logs | Mali-G720: Bleak Sword DX at 71 to 96 pictures a second, FlatOut: Ultimate Carnage at 54 to 57. Mali-G57: Black (PC recompilation) at 30 to 45, Tomb Raider in DirectX 11 at 44 to 56, Crysis 2 ran, Call of Duty: Modern Warfare 3 at 53 to 55 in play. Mali-G68: Assassin's Creed Brotherhood ran |
 | Stores | signing in and the game lists work for all five. Installing and playing is confirmed for Steam and GOG, playing also for Epic Games, streaming for Xbox; installing from Epic Games, Amazon and Xbox is still to be confirmed |
-| Easy Anti-Cheat | Rocket League without root on the Odin 3 Portal: online matches against real players, at about 60 pictures a second. Other games with it: not tried so far |
+| Easy Anti-Cheat | Rocket League without root on the Odin 3 Portal: online matches against real players, at about 60 pictures a second. Dead by Daylight (Steam) comes up to its title screen on a tester's Galaxy S25 |
 | BattlEye | GTA Online for about 18 minutes in a full public session, at about 29 pictures a second. Unturned on a server with BattlEye and VAC |
 | Mac games | new; DEFCON from Steam, signed in online, and Control from a .dmg, both on the REDMAGIC 12 Pro. From a tester's pictures on a Galaxy S25 Ultra: Sonic Dream Team at 120 pictures a second, Gear.Club Stradale, Lies of P and Sniper Elite 4. Oceanhorn 3 crashes at the start |
-| Retro | 111 games of 31 consoles started on the Odin 3 Portal, each at its console's own speed; Burnout 3 and Grand Theft Auto: San Andreas (PlayStation 2) at 60 pictures a second. On the REDMAGIC 12 Pro PlayStation 2, GameCube, PSP and Dreamcast. Burnout 3 now and then stands still at its first loading bar with frame generation on |
+| Retro | 111 games of 31 consoles started on the Odin 3 Portal, each at its console's own speed; Burnout 3, Grand Theft Auto: San Andreas and Need for Speed Underground 2 (PlayStation 2) at 60 pictures a second. On the REDMAGIC 12 Pro PlayStation 2, GameCube, PSP and Dreamcast. Burnout 3 now and then stands still at its first loading bar with frame generation on |
 | Steam online | Brawlhalla signed in; Left 4 Dead 2 on a server with VAC on; Counter-Strike: Source for half an hour on a server |
 | GOG online | DOOM + DOOM II: co-op and deathmatch played. Saints Row: The Third Remastered: reaches GOG's matchmaking |
 | x86-64 Wine | runs GTA Online and Unturned; few other games tried |
@@ -288,7 +291,7 @@ What is only for Mali is not shown on other phones.
 
 Logs are on by default and stay on the device, under Documents > DirectGames, until you share them yourself. The app sends nothing on its own. Settings > Logs switches them off or moves them. The last five starts of each game are kept.
 
-One tap packs them for a bug report: the device's details, the game's choices, what Wine or the Mac part, the graphics parts and the game were doing, and what the controller sent. If the very first setup fails, its own screen has a Share log button.
+One tap packs them for a bug report, in a game's options (Game > Share log), in its menu for old consoles, or under Settings > Logs: the device's details, the game's choices, what Wine or the Mac part, the graphics parts and the game were doing, and what the controller sent. If the very first setup fails, its own screen has a Share log button.
 
 <details>
 <summary><b>🔒 What is taken out before you share them</b></summary>
@@ -311,7 +314,7 @@ File paths, times, game numbers and error codes stay, because they are what a lo
 
 | Part | Size | How often |
 |---|---|---|
-| Download | 109 MB | once |
+| Download | 110 MB | once |
 | Installed app with everything it needs | about 810 MB, of which Wine is 460 MB | once |
 | x86-64 Wine, if you want it or a game needs BattlEye | about 360 MB | once |
 | What games with Easy Anti-Cheat need: another Wine and a small Linux | 136 MB to download, about 665 MB unpacked | once, with the first such game |
@@ -336,15 +339,17 @@ Measured on an AYN Odin 3 Portal; the games themselves are not included.
 
 ## 🤝 What it has in common with others
 
+DirectGames is a project of its own and not a fork of another app. How it began, what was written new for it and what comes from others: **[Where DirectGames comes from](docs/ORIGINS.md)**.
+
 Like Winlator, Bannerlator, GameNative and other apps of its kind, DirectGames builds on the same open projects: Wine runs the Windows programs, FEX or Box64 translates PC code for ARM, DXVK and VKD3D-Proton turn DirectX into Vulkan. Mac games run on Machlator, games of old consoles on the engines of libretro. Game compatibility therefore comes largely from their work.
 
 ---
 
 ## 🙏 Credits
 
-[Wine](https://www.winehq.org) and [Proton](https://github.com/ValveSoftware/Proton) · [FEX](https://github.com/FEX-Emu/FEX) · [Box64](https://github.com/ptitSeb/box64) · [cross86](https://github.com/asLody/cross86) · [DXVK](https://github.com/doitsujin/dxvk) · [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton) · [Mesa](https://gitlab.freedesktop.org/mesa/mesa) · [Bannerlator](https://github.com/The412Banner/Bannerlator) · [WinNative](https://github.com/WinNative-Emu/WinNative) · [GameNative](https://github.com/utkarshdalal/GameNative) · [Winlator](https://github.com/brunodev85/winlator) · [Winlator Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi) · [MaliBridge](https://github.com/ASEbrahim/MaliBridge) · [comet](https://github.com/imLinguin/comet) · [DroidDeck](https://github.com/Droid-Deck/DroidDeck) · [Recompa](https://recompa.app) and [Decomp Buddy](https://decompbuddy.com) · [Wine Mono](https://github.com/wine-mono/wine-mono) · [Machlator](https://github.com/K1rAQu/Machlator)
+[Wine](https://www.winehq.org) and [Proton](https://github.com/ValveSoftware/Proton) · [FEX](https://github.com/FEX-Emu/FEX) · [Box64](https://github.com/ptitSeb/box64) · [cross86](https://github.com/asLody/cross86) · [DXVK](https://github.com/doitsujin/dxvk) · [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton) · [Mesa](https://gitlab.freedesktop.org/mesa/mesa) · [Bannerlator](https://github.com/The412Banner/Bannerlator) · [WinNative](https://github.com/The412Banner/WinNative) · [GameNative](https://github.com/utkarshdalal/GameNative) · [Winlator](https://github.com/brunodev85/winlator) · [Winlator Ludashi](https://github.com/StevenMXZ/Winlator-Ludashi) · [MaliBridge](https://github.com/ASEbrahim/MaliBridge) · [comet](https://github.com/imLinguin/comet) · [DroidDeck](https://gitlab.com/droiddeck/DroidDeck) · [Recompa](https://recompa.app) and [Decomp Buddy](https://decompbuddy.com) · [Wine Mono](https://github.com/wine-mono/wine-mono) · [Machlator](https://github.com/K1rAQu/Machlator)
 
-Thanks to everyone who sends logs and tries test versions, for 0.7 to 0.8.0 above all IIIap, Andy Tran, Babizi Games, Breezyboy, Delta, chryss, Dan300087, Dante, FYZ, GosuC4tch3r, iamtooshaar, KRN, lgc2935, nash333, REF4IK and Rithy-T. Code from outside: [poyrazmuhasebe](https://github.com/poyrazmuhasebe) (buttons as keys, sound of videos, sizes before an installation, the on-screen controller from the start, fixes for copies from other stores).
+Thanks to everyone who sends logs and tries test versions, for 0.7 to 0.8.2 above all IIIap, Andy Tran, Babizi Games, Breezyboy, Delta, chryss, Dan300087, Dante, FYZ, GosuC4tch3r, iamtooshaar, KRN, lgc2935, nash333, Pro Rat, REF4IK, Rithy-T and Tolya. Code from outside: [poyrazmuhasebe](https://github.com/poyrazmuhasebe) (buttons as keys, sound of videos, sizes before an installation, the on-screen controller from the start, fixes for copies from other stores, a list of games that survives a restart).
 
 The idea of giving frames straight to Android's display was first shown by Pipetto's [DisplayX](https://github.com/Pipetto-crypto/DisplayX); none of its code is used. The idea of telling a game which processor cores it has comes from StevenMXZ's Winlator Ludashi, first seen [here](https://github.com/StevenMXZ/Winlator-Ludashi/commit/cd656172adf893e77ce2d2c83eff9dcf7667e187). The full list with licences is in [docs/CREDITS.md](docs/CREDITS.md).
 

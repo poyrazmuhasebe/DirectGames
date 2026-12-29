@@ -60,6 +60,6 @@ object Cores {
     /** How fast a core runs now, in kHz; 0 = the phone does not say. */
     fun now(core: Int): Long = runCatching { File("/sys/devices/system/cpu/cpu$core/cpufreq/scaling_cur_freq").readText().trim().toLong() }.getOrDefault(0)
 
-    /** Put before a command: it and all it starts stay on these cores. */
-    fun before(plan: Plan?): List<String> = if (plan == null) emptyList() else listOf("/system/bin/taskset", plan.mask)
+    /** Put before a command: it and all it starts stay on these cores. Some phones refuse that (Xiaomi); then it starts on all of them. */
+    fun before(plan: Plan?): List<String> = if (plan == null) emptyList() else listOf("/system/bin/sh", "-c", "/system/bin/taskset -p \"\$0\" \$\$ >/dev/null; exec \"\$@\"", plan.mask)
 }

@@ -18,13 +18,17 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.FrameLayout
-import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import com.directgames.ui.LookQuicks
+import com.directgames.ui.Numbers
+import com.directgames.ui.StreamMenu
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.ComposeView
 import com.directgames.core.Components
 import com.directgames.core.GameEntry
 import com.directgames.core.Handling
@@ -56,7 +60,7 @@ import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
 /** A game that runs on one of Microsoft's consoles, full on this screen. */
-class StreamActivity : ComponentActivity(), Stream.Told {
+class StreamActivity : PlayScreen(), Stream.Told {
     companion object {
         /** So long it goes on while another app is in front; the console itself gives up not much later. */
         private const val AWAY = 3 * 60_000L
@@ -76,10 +80,10 @@ class StreamActivity : ComponentActivity(), Stream.Told {
     var falters by mutableStateOf<String?>(null); private set
     /** The picture's size, how many come, and the way there and back. */
     var facts by mutableStateOf(""); private set
-    var menu by mutableStateOf(false)
+    override var menu by mutableStateOf(false)
     /** See [GameActivity]. */
-    var selected = false
-    var lost by mutableIntStateOf(0); private set
+    override var selected = false
+    override var lost by mutableIntStateOf(0); private set
 
     private class Picture(c: Context) : SurfaceView(c) {
         var shape = 16f / 9
@@ -91,13 +95,11 @@ class StreamActivity : ComponentActivity(), Stream.Told {
         }
     }
 
-    val lines = List(5) { t -> LineMemory(Settings.menuLine(t)) }
-    val places = List(5) { ListPlace() }
+    override val lines = List(5) { t -> LineMemory(Settings.menuLine(t)) }
+    override val places = List(5) { ListPlace() }
 
     private lateinit var view: Picture
-    private lateinit var hud: Hud
     private lateinit var buttons: OnScreen
-    private lateinit var cover: ComposeView
     private val ui = Handler(Looper.getMainLooper())
     private val store get() = Shelf.store(StoreId.XBOX)
     private val alive = Executors.newSingleThreadScheduledExecutor()
@@ -128,19 +130,15 @@ class StreamActivity : ComponentActivity(), Stream.Told {
         // Keys and a mouse are nothing for a console.
         buttons.layout = Layout.of(here?.layout).takeIf { it.pad } ?: Layout.of(Layout.PAD)
         buttons.visibility = View.GONE
-        cover = ComposeView(this).apply { setContent { StreamOverlay(this@StreamActivity) } }
-        hud = Hud(this, Phone.current.shortName, "", Settings.hudPlace) { x, y -> Settings.hudPlace = x to y }
-        hud.holder.visibility = View.GONE
-        val now = display?.mode
-        modes = display?.supportedModes.orEmpty().filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now.physicalHeight }
+        val counter = Hud(this, Phone.current.shortName, "", Settings.hudPlace) { x, y -> Settings.hudPlace = x to y }
+        counter.holder.visibility = View.GONE; hud = counter
         getSystemService(DisplayManager::class.java).registerDisplayListener(watcher, ui)
-        setContentView(FrameLayout(this).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
+        lay(FrameLayout(this).apply {
             addView(view, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, android.view.Gravity.CENTER))
             addView(buttons, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(hud.holder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(cover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        })
+            addView(counter.holder, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }) { StreamOverlay(this) }
+        modes = readModes()
         startForegroundService(Intent(this, PlayService::class.java).putExtra("name", game.name).putExtra("stream", true))
         alive.scheduleWithFixedDelay({ if (playing && !ending) runCatching { store.ask("stream_alive") } }, 30, 30, TimeUnit.SECONDS)
         ui.post(tick)
@@ -154,17 +152,18 @@ class StreamActivity : ComponentActivity(), Stream.Told {
             pads?.gyro(inGame && front, display?.rotation ?: 0)
             val s = stream
             val shown = playing && problem == null
-            hud.holder.visibility = if (shown) View.VISIBLE else View.GONE
-            if (s != null && shown && (menu || hudSize != Hud.OFF)) {
+            hudOn = shown
+            if (s != null && shown && (menu || second.open || hudSize != Hud.OFF)) {
                 val (w, h) = size
                 val came = s.times.stats(width = w, height = h)
                 if (came.fps > 1) fps = maxOf(came.fps, fps)
                 val seen = if (working) Screen.stats() else came
-                hud.read(if (seen.frames > 0) seen else came)
+                (if (seen.frames > 0) seen else came).let { read = (if (it.made) it.shown else it.fps) to it.slowMs }
+                hud?.read(if (seen.frames > 0) seen else came)
                 if (round++ % 4 == 0) s.delay { ms -> ui.post { delay = ms } }
                 facts = listOfNotNull("$w × $h".takeIf { w > 0 }, "${came.fps.roundToInt()} FPS", "$delay ms".takeIf { delay > 0 }).joinToString(" · ")
                 val label = "Xbox" + (if (seen.made) " + ${Look.MADE[look.made]}" else "") + if (delay > 0) " · $delay ms" else ""
-                if (label != told) { told = label; hud.engine(label) }
+                if (label != told) { told = label; hud?.engine(label) }
             }
             ui.postDelayed(this, 250)
         }
@@ -177,8 +176,8 @@ class StreamActivity : ComponentActivity(), Stream.Told {
     // ---- the HUD, and what is done with the picture
 
     var hudSize by mutableStateOf(Settings.hud); private set
-    fun chooseHud(size: String) { hudSize = size; Settings.hud = size; hud.apply() }
-    fun redrawHud() = hud.apply()
+    fun chooseHud(size: String) { hudSize = size; Settings.hud = size; hud?.apply() }
+    fun redrawHud() = hud?.apply()
 
     /** The same for all streams. */
     var look by mutableStateOf(Settings.streamLook); private set
@@ -217,8 +216,8 @@ class StreamActivity : ComponentActivity(), Stream.Told {
         val shown = if (l.making) (if (fps in 1f..45f) 30 else 60) * l.times else 0
         val rates = modes.map { it.refreshRate }
         val want = if (shown > 0) modes.firstOrNull { it.refreshRate == Pace.refresh(shown, rates) }?.modeId ?: 0 else 0
-        if (window.attributes.preferredDisplayModeId != want) window.attributes = window.attributes.apply { preferredDisplayModeId = want }
-        val hz = display?.refreshRate ?: 60f
+        prefer(want)
+        val hz = second.display?.refreshRate ?: 60f
         val (w, h) = view.width to view.height
         runCatching { worker.execute { synchronized(way) {
             val s = stream
@@ -249,7 +248,7 @@ class StreamActivity : ComponentActivity(), Stream.Told {
     private val watcher = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(id: Int) {}
         override fun onDisplayRemoved(id: Int) {}
-        override fun onDisplayChanged(id: Int) { if (working) this@StreamActivity.display?.takeIf { it.displayId == id }?.let { Screen.refresh(it.refreshRate, if (look.making) 60f * look.times else 0f) } }
+        override fun onDisplayChanged(id: Int) { if (working) second.display?.takeIf { it.displayId == id }?.let { Screen.refresh(it.refreshRate, if (look.making) 60f * look.times else 0f) } }
     }
 
     fun begin() {
@@ -337,6 +336,26 @@ class StreamActivity : ComponentActivity(), Stream.Told {
     override fun onStart() { super.onStart(); front = true; ui.removeCallbacks(left); stream?.mute(false) }
     override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus) window.whole() }
 
+    // ---- the other screen (PlayScreen.kt)
+
+    override val gameView: View get() = view
+    override fun closeMenu() = close()
+    override val busy get() = !playing || problem != null
+    override val art get() = game.art.takeIf { it.isFile } ?: game.picture()
+    private var read = 0f to 0f
+    override fun reading() = read
+    private val metrics by lazy { com.winlator.star.widget.HudMetrics(applicationContext) }
+    override fun numbers() = Numbers.of(metrics.snapshot())
+    @Composable override fun MenuHere(modifier: Modifier) = StreamMenu(this, modifier, beside = true)
+    @Composable override fun Switches(row: RowScope, more: (String) -> Unit) = with(row) { LookQuicks(look, more) { look(it) } }
+    override fun moved() {
+        super.moved()
+        modes = readModes()
+        if (working) second.display?.let { Screen.turn(it.rotation) }
+        route()
+        if (inGame) menuInFront(false) else if (menu) { menuPlace.requestFocus(); lost++ }
+    }
+
     // ---- input
 
     private val inGame get() = playing && !menu && problem == null
@@ -347,7 +366,7 @@ class StreamActivity : ComponentActivity(), Stream.Told {
     fun guide() { close(); stream?.guide() }
 
     private fun showButtons() {
-        val want = inGame && when (Handling.now.touchButtons) { "on" -> true; "off" -> false; else -> InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) } }
+        val want = !second.far && inGame && when (Handling.now.touchButtons) { "on" -> true; "off" -> false; else -> InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) } }
         if (want == (buttons.visibility == View.VISIBLE)) return
         if (!want) { buttons.release(); pads?.screen(null) }
         buttons.visibility = if (want) View.VISIBLE else View.GONE
@@ -355,9 +374,9 @@ class StreamActivity : ComponentActivity(), Stream.Told {
     fun redrawButtons() = buttons.build()
 
     /** Like [GameActivity.menuInFront]. */
-    fun menuInFront(open: Boolean) {
-        view.isFocusable = !open; view.isFocusableInTouchMode = !open
-        if (open) cover.requestFocus() else { selected = false; view.requestFocus() }
+    override fun menuInFront(open: Boolean) {
+        keysTo(open)
+        if (!open) selected = false
         showButtons()
     }
 
@@ -371,11 +390,13 @@ class StreamActivity : ComponentActivity(), Stream.Told {
         if (inGame && select && start) { select = false; start = false; open(); return true }
         if (e.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) { if (!down) { if (inGame) open() else if (menu) close() }; return true }
         if (!inGame) {
+            if (sheetThere) return second.press(e)
             if (e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_BUTTON_B) {
                 if (!down) { if (menu) { if (picks.open != null) picks.open = null else close() } else quit() }
                 return true
             }
-            if (!selected && Pads.isPad(e.device)) { if (down && e.repeatCount == 0) { cover.requestFocus(); lost++ }; return true }
+            if (!selected && Pads.isPad(e.device)) { if (down && e.repeatCount == 0) { menuPlace.requestFocus(); lost++ }; return true }
+            if (menuThere(e)) return second.press(e)
             return super.dispatchKeyEvent(e)
         }
         if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (!down) open(); return true }
@@ -383,7 +404,7 @@ class StreamActivity : ComponentActivity(), Stream.Told {
         return super.dispatchKeyEvent(e)
     }
 
-    val picks = com.directgames.ui.Picks()
+    override val picks = com.directgames.ui.Picks()
 
     override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
         if (inGame && e.source and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK && e.action == MotionEvent.ACTION_MOVE) return pads?.motion(e) ?: true
