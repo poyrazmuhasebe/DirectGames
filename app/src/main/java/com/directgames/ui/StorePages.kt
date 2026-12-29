@@ -55,6 +55,27 @@ val StoreId.picture get() = when (this) { StoreId.STEAM -> R.drawable.store_stea
 
 fun size(bytes: Long) = when { bytes >= 10L shl 30 -> "${bytes / (1L shl 30)} GB"; bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toFloat()); else -> "${maxOf(1, bytes shr 20)} MB" }
 
+/** What [look] finds out about a storage, which can take a moment; null until then, and again when one of the [keys] changes. */
+@Composable
+internal fun <T : Any> looked(vararg keys: Any?, look: () -> T): T? {
+    val found = remember(*keys) { mutableStateOf<T?>(null) }
+    LaunchedEffect(*keys) { found.value = withContext(Dispatchers.IO) { look() } }
+    return found.value
+}
+
+/** What comes over the net, what it takes on the disk, and what is then left of the [free] bytes. [need]: more that has to be free for it; [back]: what is freed at the end. */
+internal fun room(net: Long?, disk: Long, free: Long?, about: Boolean = false, need: Long = disk, back: Long = 0): String = listOfNotNull(
+    net?.let { Words.of("Download: {}", Words.of(size(it))) },
+    Words.of("On disk: {}", Words.of(size(disk)).let { if (about) Words.of("about {}", it) else it }),
+    free?.let { if (it > need) Words.of("{} free afterwards", Words.of(size(it - disk + back))) else Words.of("Not enough space") },
+).joinToString(" · ")
+
+@Composable
+internal fun Room(net: Long?, disk: Long, free: Long?, about: Boolean = false, need: Long = disk, back: Long = 0) = Text(
+    room(net, disk, free, about, need, back), Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+    color = if (free != null && free <= need) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+)
+
 /** The signs on a cover: the store, SD for a game on a card, and at the other end a cloud for one that can be streamed. */
 @Composable
 fun Tags(game: GameEntry, cloud: Boolean, modifier: Modifier = Modifier) {
@@ -341,21 +362,25 @@ fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
     var extras by remember { mutableStateOf<Set<String>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
-    val offer by produceState<Offer?>(null, language, again, mac) {
+    val offer by produceState<Pair<Any, Offer>?>(null, language, again, mac) {
         problem = null
-        value = withContext(Dispatchers.IO) { runCatching { Shelf.store(game.store).offer(game, language) }.onFailure { problem = it.message ?: "No connection" }.getOrNull() } ?: value
+        value = withContext(Dispatchers.IO) { runCatching { com.directgames.core.Details.offer(game, language) }.onFailure { problem = it.message ?: "No connection" }.getOrNull() }?.let { (mac to language) to it } ?: value
     }
-    val o = offer
+    val o = offer?.second
+    // While another version or language is asked for, the numbers are still those of the one before.
+    val now = offer?.first == mac to language
     LaunchedEffect(o) { if (language == null && o != null) o.own()?.takeIf { l -> o.languages.none { it.on && it.id == l } }?.let { language = it } }
     val chosen = extras ?: o?.extras?.filter { it.on }?.map { it.id }?.toSet().orEmpty()
-    val bytes = (o?.bytes ?: 0) + (o?.extras?.filter { it.id in chosen }?.sumOf { it.bytes } ?: 0)
+    val bytes = o?.disk(chosen) ?: 0
     val free = remember(place) { Downloads.free(place.dir) }
     val fits = bytes < free
     Sheet(game.title, onClose, part = o != null, bottom = {
-        if (o != null) {
-            Text(Words.of(size(bytes)) + if (fits) "" else Words.of(", not enough space"), Modifier.weight(1f).padding(start = 8.dp).align(Alignment.CenterVertically), color = if (fits) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-            PillButton("Install", main = true, enabled = fits) { Downloads.add(Downloads.Item(game, Downloads.folder(place.dir, game.title), language ?: o.languages.firstOrNull { it.on }?.id, chosen.toList(), update = false)); onClose() }
-        } else if (problem != null) PillButton("Again", main = true) { again++ }
+        // Also when an offer is there: that of the language or version before.
+        if (problem != null) PillButton("Again", main = true) { again++ }
+        else if (o != null) {
+            Text(if (!now) "" else Words.of(size(bytes)) + if (fits) "" else Words.of(", not enough space"), Modifier.weight(1f).padding(start = 8.dp).align(Alignment.CenterVertically), color = if (fits) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            PillButton("Install", main = true, enabled = fits && now) { Downloads.add(Downloads.Item(game, Downloads.folder(place.dir, game.title), language ?: o.languages.firstOrNull { it.on }?.id, chosen.toList(), update = false)); onClose() }
+        }
     }) {
         when {
             problem != null -> Text(problem!!, Modifier.padding(12.dp), color = Color.White)
@@ -363,6 +388,7 @@ fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
             else -> {
                 if (both) Pick("Version", listOf(Option("Windows", false), Option("Mac", true)), mac) { mac = it; extras = null }
                 Pick("Where", places.map { Option(it.name, it, Words.of("{} free", Words.of(size(Downloads.free(it.dir))))) }, place) { place = it }
+                if (now) Room(o.net(chosen), bytes, free)
                 if (o.languages.size > 1) Pick("Language", o.languages.map { Option(it.name, it.id) }, language ?: o.languages.firstOrNull { it.on }?.id ?: o.languages[0].id) { language = it }
                 if (o.extras.isNotEmpty()) PickSome("Extras", o.extras.map { Option(it.name, it.id, size(it.bytes)) }, chosen) { x -> extras = if (x in chosen) chosen - x else chosen + x }
             }

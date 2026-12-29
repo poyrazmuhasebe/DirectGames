@@ -123,11 +123,12 @@ object PortData {
     class Item(val file: File, val rel: String, val size: Long)
 
     // One attribute read per entry: shared storage and SD cards go through FUSE, where each stat costs milliseconds.
-    fun files(plan: Plan): List<Item> {
+    // [go]: false stops the reading with an InterruptedException.
+    fun files(plan: Plan, go: () -> Boolean = { true }): List<Item> {
         val roots = plan.only.ifEmpty { null }
         val out = mutableListOf<Item>()
-        if (roots == null) walk(plan.source, plan.source, out)
-        else roots.forEach { r -> if (r.isFile) out += Item(r, r.name, r.length()) else if (r.exists()) walk(r, r.parentFile ?: r, out) }
+        if (roots == null) walk(plan.source, plan.source, out, go)
+        else roots.forEach { r -> if (r.isFile) out += Item(r, r.name, r.length()) else if (r.exists()) walk(r, r.parentFile ?: r, out, go) }
         return out.distinctBy { it.rel }.sortedBy { it.rel }
     }
 
@@ -137,10 +138,11 @@ object PortData {
      */
     private val SAVE = Regex("(^|/)[^/]*save[^/]*(/|$)|\\.sav$", RegexOption.IGNORE_CASE)
 
-    private fun walk(dir: File, base: File, out: MutableList<Item>) {
+    private fun walk(dir: File, base: File, out: MutableList<Item>, go: () -> Boolean) {
         val root = base.toPath()
         java.nio.file.Files.walkFileTree(dir.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
             override fun visitFile(file: java.nio.file.Path, attrs: java.nio.file.attribute.BasicFileAttributes): java.nio.file.FileVisitResult {
+                if (!go()) throw InterruptedException()
                 val rel = root.relativize(file).toString().replace('\\', '/')
                 if (attrs.isRegularFile && !file.fileName.toString().startsWith(OURS) && !(attrs.size() == 0L && SAVE.containsMatchIn(rel))) out += Item(file.toFile(), rel, attrs.size())
                 return java.nio.file.FileVisitResult.CONTINUE
@@ -152,6 +154,80 @@ object PortData {
             // A file that can't be read would make the copy incomplete, so the copy stops instead of skipping it.
             override fun visitFileFailed(file: java.nio.file.Path, exc: IOException): java.nio.file.FileVisitResult = throw exc
         })
+    }
+
+    private const val SAMPLES = 48
+    private const val SAMPLE = 256 shl 10
+
+    /**
+     * About how big an archive of [list] becomes. Small games are packed for it once, without keeping anything; of the
+     * others pieces from all over are, as each stands for as many bytes as the next.
+     */
+    fun zipped(list: List<Item>, go: () -> Boolean = { true }): Long {
+        val total = list.sumOf { it.size }
+        // What an archive notes for each file, at its place and once more at the end.
+        val notes = list.sumOf { 108L + 2 * it.rel.toByteArray().size }
+        if (total == 0L) return notes
+        val packer = Deflater(Deflater.BEST_SPEED, true)
+        val from = ByteArray(SAMPLE)
+        val to = ByteArray(SAMPLE)
+        fun pack(n: Int, last: Boolean): Long {
+            packer.setInput(from, 0, n)
+            if (last) packer.finish()
+            var sum = 0L
+            while (if (last) !packer.finished() else !packer.needsInput()) sum += packer.deflate(to)
+            return sum
+        }
+        try {
+            if (total <= SAMPLES.toLong() * SAMPLE) return notes + list.sumOf { item ->
+                packer.reset()
+                item.file.inputStream().use { i -> var sum = 0L; while (true) { if (!go()) throw InterruptedException(); val n = i.read(from); if (n < 0) break; sum += pack(n, false) }; sum + pack(0, true) }
+            }
+            var parts = 0.0
+            var at = 0
+            var before = 0L
+            for (s in 0 until SAMPLES) {
+                if (!go()) throw InterruptedException()
+                val place = total / SAMPLES * s + total / SAMPLES / 2
+                while (before + list[at].size <= place) before += list[at++].size
+                val item = list[at]
+                // The whole piece lies in its file, or is all of it.
+                val n = java.io.RandomAccessFile(item.file, "r").use { f ->
+                    f.seek((place - before).coerceIn(0, maxOf(0, item.size - SAMPLE)))
+                    var got = 0
+                    while (got < SAMPLE) { val r = f.read(from, got, SAMPLE - got); if (r < 0) break; got += r }
+                    got
+                }
+                packer.reset()
+                parts += if (n == 0) 1.0 else pack(n, true).toDouble() / n
+            }
+            return notes + (total * (parts / SAMPLES)).toLong()
+        } finally { packer.end() }
+    }
+
+    /** [zipped] is a guess, and more has to be free for it, but hardly more than the files take themselves ([whole]). */
+    fun spare(zipped: Long, whole: Long) = minOf(zipped + zipped * 15 / 100, maxOf(zipped, whole + whole / 1000))
+
+    /** Whether a file gets from [a] to [b] by a new name alone. Where that cannot be told it is taken for so. */
+    fun oneVolume(a: File, b: File): Boolean = runCatching {
+        fun volume(f: File): Any { var d = f; while (!d.exists()) d = d.parentFile!!; return Files.getAttribute(d.toPath(), "unix:dev") }
+        volume(a) == volume(b)
+    }.getOrDefault(true)
+
+    /** Whether what leaves [a] is free again for [b], also when the way there is no mere new name: the app's own folder and the phone's shared one. */
+    fun oneRoom(a: File, b: File, storage: (File) -> java.util.UUID? = com.directgames.stores.Downloads::storage): Boolean =
+        oneVolume(a, b) || storage(a)?.let { it == storage(b) } == true
+
+    /** The free bytes that [plan] needs for [list], its files. */
+    fun needs(plan: Plan, list: List<Item>, go: () -> Boolean = { true }): Long {
+        // The archive of a move that broke off may be whole already.
+        if (plan.shape == Shape.ZIP) return if (plan.move && plan.zipFile.isFile && zipHolds(plan.zipFile, list, go)) 0 else spare(zipped(list, go), list.sumOf { it.size })
+        if (plan.move && oneVolume(plan.source, plan.target)) return 0
+        // What an earlier copy has brought there already is not written again.
+        val record = readRecord(plan.record)
+        val left = list.filterNot { alreadyCopied(File(plan.target, it.rel), it, record) }
+        // Each file goes once it has been copied; a move over to another volume frees nothing there.
+        return if (plan.move && oneRoom(plan.source, plan.target)) left.maxOfOrNull { it.size } ?: 0 else left.sumOf { it.size }
     }
 
     class Progress(val done: Long, val total: Long, val file: String)
@@ -304,11 +380,11 @@ object PortData {
     }
 
     // Whether every file is in [zip] with the same size and CRC, so the archive already holds them.
-    internal fun zipHolds(zip: File, list: List<Item>): Boolean = runCatching {
+    internal fun zipHolds(zip: File, list: List<Item>, go: () -> Boolean = { true }): Boolean = runCatching {
         java.util.zip.ZipFile(zip).use { z ->
             list.all { item ->
                 val entry = z.getEntry(item.rel) ?: return@all false
-                entry.size == item.size && entry.crc == crc(item.file)
+                entry.size == item.size && go() && entry.crc == crc(item.file)
             }
         }
     }.getOrDefault(false)

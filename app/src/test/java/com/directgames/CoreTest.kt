@@ -1255,6 +1255,21 @@ class CoreTest {
         for (id in listOf("10de:2187", "10de:13c2", "10de:06c0", "8086:3e91")) assertNotNull(GraphicsCard.of(id))
     }
 
+    // ---- a controller's buttons as keys
+
+    @Test fun `a controller's keys are kept and read again`() {
+        val act = com.directgames.play.Act; val map = com.directgames.play.PadMap
+        assertEquals(24, map.sources.toSet().size)
+        for (m in listOf(map.KEYS, map.ARROWS)) assertEquals(m, map.of(m.toString()))
+        // Older games need fewer keys: pressing the sticks stays the controller's.
+        assertEquals(emptySet<Int>(), map.sources.toSet() - map.KEYS.acts.keys); assertEquals(setOf(act.PAD + 8, act.PAD + 9), map.sources.toSet() - map.ARROWS.acts.keys)
+        val m = map.NONE.with(act.PAD, listOf(0x1d, 0x2e)).with(act.STICK_L, listOf(act.WHEEL_UP))
+        assertEquals("GAMEPAD_BUTTON_A=KEY_CTRL_L+KEY_C;GAMEPAD_LEFT_THUMB_UP=MOUSE_SCROLL_UP", m.toString()); assertEquals(m, map.of(m.toString()))
+        assertEquals(map.NONE, m.with(act.PAD, emptyList()).with(act.STICK_L, listOf(act.STICK_L))); assertEquals("", map.NONE.toString()); assertTrue(map.of("").empty)
+        // From a newer version, or broken.
+        assertEquals(mapOf(act.PAD + 1 to listOf(0x39)), map.of("KEY_A=KEY_B;GAMEPAD_BUTTON_Z9=KEY_A;GAMEPAD_BUTTON_X;GAMEPAD_BUTTON_Y=;;GAMEPAD_BUTTON_B=KEY_NEW+KEY_SPACE+KEY_SPACE").acts)
+    }
+
     // ---- languages
 
     private fun words(name: String) = org.json.JSONObject(File("src/main/text/words/$name.json").readText()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }

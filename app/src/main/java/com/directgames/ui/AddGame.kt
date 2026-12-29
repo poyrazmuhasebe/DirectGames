@@ -92,12 +92,13 @@ private fun ImageSheet(image: MacImage, onBack: () -> Unit, onClose: () -> Unit)
     val found by produceState<com.K1rAQu.Machlator.DmgInstaller.Found?>(null, image) { value = withContext(Dispatchers.IO) { runCatching { image.look() }.onFailure { android.util.Log.w("DirectGames", "image", it); wrong = (it as? java.io.IOException)?.message ?: "The file could not be read" }.getOrNull() } }
     val f = found
     val problem = image.problem ?: wrong
-    val fits = f != null && f.bytes < remember(place) { Downloads.free(place.dir) }
+    val free = looked(place) { Downloads.free(place.dir) }
+    val fits = f != null && free != null && f.bytes < free
     LaunchedEffect(image.added) { if (image.added != null) onClose() }
     // Closed while it works, it goes on in the list of downloads.
     Sheet(f?.name?.removeSuffix(".app") ?: image.file.name, { if (working) onClose() else onBack() }, bottom = {
         if (f != null && problem == null && !working) {
-            Text(Words.of(size(f.bytes)) + if (fits) "" else Words.of(", not enough space"), Modifier.weight(1f).padding(start = 8.dp).align(Alignment.CenterVertically), color = androidx.compose.ui.graphics.Color.White)
+            Text(Words.of(size(f.bytes)) + if (fits || free == null) "" else Words.of(", not enough space"), Modifier.weight(1f).padding(start = 8.dp).align(Alignment.CenterVertically), color = androidx.compose.ui.graphics.Color.White)
             PillButton("Install", main = true, enabled = fits) { working = true; image.install(f, place.dir) }
         } else if (working && problem == null) { PillButton("Cancel") { image.remove(); onBack() }; PillButton("Minimize", main = true) { onClose() } }
     }) {
@@ -111,7 +112,10 @@ private fun ImageSheet(image: MacImage, onBack: () -> Unit, onClose: () -> Unit)
                 }
                 LinearProgressIndicator({ image.part }, Modifier.fillMaxWidth().height(6.dp), gapSize = 0.dp, drawStopIndicator = {})
             }
-            else -> Pick("Where", places.map { Option(it.name, it, Words.of("{} free", Words.of(size(Downloads.free(it.dir))))) }, place) { place = it }
+            else -> {
+                Pick("Where", places.map { Option(it.name, it, Words.of("{} free", Words.of(size(Downloads.free(it.dir))))) }, place) { place = it }
+                Room(null, f.bytes, free)
+            }
         }
     }
 }

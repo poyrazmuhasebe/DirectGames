@@ -50,9 +50,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val pages = listOf("Games", "Stores", "Recomps", "Saves", "Settings")
-internal const val PAGES = 5
+private val pages = listOf("Games", "Stores", "Recomps", "Retro", "Saves", "Settings")
+internal const val PAGES = 6
 internal const val RECOMPS = 2
+internal const val RETRO = 3
 
 /** What the shelf shows. */
 private const val ALL = "All"
@@ -88,6 +89,8 @@ fun Home(activity: MainActivity) {
     var port by remember { mutableStateOf<String?>(null) }
     var ports by remember { mutableStateOf("") }
     val portView = remember { PortView() }
+    val retro = remember { RetroView() }
+    var retros by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(Settings.filter) }
     var search by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
@@ -191,13 +194,13 @@ fun Home(activity: MainActivity) {
             val plays = !adding && options == null && details == null && installing == null && !loading && starting == null && guarded == null && !layouts
             if (page == 0) Scene(front, wide, plays, layout) else Backdrop(null)
             // Sideways there is room for the tabs and the stores in one line.
-            val beside = wide && maxWidth >= 820.dp
+            val beside = wide && maxWidth >= 880.dp
             val chips = @Composable { modifier: Modifier ->
                 if (page == 0) Filters(filters, filter, search, if (search.isEmpty() && filter == INSTALLED) own else list.size, kind, kinds.mapValues { it.value.size }, modifier, { kind = it; Settings.xbox = it; shown = null }, { filter(it) }, { connection = true }, { layouts = true }, { if (search.isEmpty()) searching = true else search = "" })
             }
             Column(Modifier.fillMaxSize().safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(start = if (wide) 16.dp else 20.dp, end = 16.dp, top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                    if (wide) TabRow(pages, page, fill = false, keys = 1, side = if (beside) 12.dp else 18.dp) { page = it }
+                    if (wide) TabRow(pages, page, fill = false, keys = 1, side = if (beside) 9.dp else 16.dp) { page = it }
                     else Text("DirectGames", Modifier.padding(top = 4.dp, bottom = 4.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, color = Color.White)
                     if (beside) Box(Modifier.weight(1f).padding(start = 2.dp)) { chips(Modifier) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -216,8 +219,9 @@ fun Home(activity: MainActivity) {
                         }
                         1 -> StoresPage(activity) { s -> page = 0; filter(s.name) }
                         RECOMPS -> RecompsPage(portView, ports, { ports = "" }, { searching = true }) { port = it }
-                        3 -> SavesPage(activity, games.filter { it.app == null }, { files(it) }) { reload() }
-                        4 -> SettingsPage(activity) { files(it) }
+                        RETRO -> RetroPage(activity, retro, retros, { retros = "" }, { searching = true }) { files(it) }
+                        4 -> SavesPage(activity, games.filter { it.app == null }, { files(it) }) { reload() }
+                        5 -> SettingsPage(activity) { files(it) }
                     }
                 }
                 if (!wide) TabRow(pages, page, Modifier.padding(12.dp)) { page = it }
@@ -247,7 +251,8 @@ fun Home(activity: MainActivity) {
     if (friends) FriendsSheet { friends = false }
     if (connection) ConnectionSheet { connection = false }
     waiting?.let { g -> val s = asks(g)!!; SignInSheet(activity, s, { waiting = null }) { waiting = null; signer.launch(Dispatchers.IO) { Shelf.signedIn(s) }; signed(g, s) } }
-    if (searching && page == RECOMPS) TextSheet("Search", if (portView.only == null) ports else "", { searching = false }) { ports = it; portView.only = null; searching = false }
+    if (searching && page == RETRO) TextSheet("Search", retros, { searching = false }) { retros = it; searching = false }
+    else if (searching && page == RECOMPS) TextSheet("Search", if (portView.only == null) ports else "", { searching = false }) { ports = it; portView.only = null; searching = false }
     else if (searching) TextSheet("Search", search, { searching = false }) { search = it; shown = null; searching = false }
     guarded?.let { g -> GuardSheet(g, { guarded = null }) { guarded = null; play(g, agreed = true) } }
     starting?.let { g -> StartSheet(activity, g, { starting = null }) { how, offline, battleye -> starting = null; reload(); GameActivity.open(activity, g, how = how, offline = offline, battleye = battleye) } }

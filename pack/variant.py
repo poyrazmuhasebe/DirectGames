@@ -65,7 +65,9 @@ def renamed(d, name, package):
 
 def main():
     source, name, target = sys.argv[1:4]
-    package = dict(l.split() for l in (Path(__file__).parent / "variants").read_text().splitlines())[name]
+    package = dict(l.split() for l in (Path(__file__).parent / "variants").read_text().splitlines())
+    # Test builds of pull requests (pr-test.yml); never among those that are handed out.
+    package = (package | {"Test": "com.directgames.prtest"})[name]
     with zipfile.ZipFile(source) as i, zipfile.ZipFile(target, "w") as o:
         for e in i.infolist():
             data = i.read(e)

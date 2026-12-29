@@ -42,6 +42,10 @@ class Handling private constructor(own: Map<String, Any>?, private val keep: (Ma
     var padAsKeys: String
         get() = get("padAsKeys", Settings.padAsKeys)
         set(v) = set("padAsKeys", v, Settings.padAsKeys) { Settings.padAsKeys = v }
+    /** What a controller's buttons do instead (play/PadMap.kt). A game's own empty one switches the app's off. */
+    var padKeys: String
+        get() = get("padKeys", Settings.padKeys)
+        set(v) = set("padKeys", v, Settings.padKeys) { Settings.padKeys = v }
     var vibration: Int
         get() = get("vibration", Settings.vibration)
         set(v) = set("vibration", v, Settings.vibration) { Settings.vibration = v }
@@ -83,6 +87,9 @@ class Handling private constructor(own: Map<String, Any>?, private val keep: (Ma
         val app = Handling(null) {}
         /** What counts in the game that runs, or whose buttons are being arranged. */
         @Volatile var now = app
+
+        /** For a game whose choices are kept elsewhere than in the library. */
+        fun kept(own: Map<String, Any>, keep: (Map<String, Any>) -> Unit) = Handling(own, keep)
 
         fun of(game: GameEntry?): Handling = if (game == null) app else Handling(game.controls) { m -> Library.change(game.id) { it.copy(controls = m) } }
     }

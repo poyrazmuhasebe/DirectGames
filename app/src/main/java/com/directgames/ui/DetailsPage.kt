@@ -73,6 +73,7 @@ fun DetailsPage(game: GameEntry, owned: Owned?, acts: List<PageButton>, onClose:
     var info by remember(game.id) { mutableStateOf(Details.Info()) }
     var lost by remember(game.id) { mutableStateOf(emptySet<String>()) }
     var bytes by remember(game.id, game.exe) { mutableStateOf(Details.size(game)) }
+    var net by remember(game.id, game.exe) { mutableStateOf(Details.net(game)) }
     var room by remember { mutableStateOf<Pair<String, Long>?>(null) }
     LaunchedEffect(game.id, game.steam, language) {
         withContext(Dispatchers.IO) {
@@ -81,7 +82,7 @@ fun DetailsPage(game: GameEntry, owned: Owned?, acts: List<PageButton>, onClose:
             if (known == null || known.old) runCatching { Details.load(game, owned, language) }.onFailure { android.util.Log.w("DirectGames", "details of ${game.name}", it) }.getOrNull()?.let { if (isActive) info = it }
         }
     }
-    LaunchedEffect(game.id, game.exe) { withContext(Dispatchers.IO) { runCatching { Details.measure(game, owned) { isActive } }.getOrNull()?.let { bytes = it } } }
+    LaunchedEffect(game.id, game.exe) { withContext(Dispatchers.IO) { runCatching { Details.measure(game, owned) { isActive } }.getOrNull()?.let { bytes = it; net = Details.net(game) } } }
     LaunchedEffect(game.exe) { withContext(Dispatchers.IO) { room = runCatching { Details.room(context) }.getOrNull() } }
     // An installed game's pictures are the finder's and the user's business.
     LaunchedEffect(game.id) { if (game.exe.isEmpty() && game.origin != null) withContext(Shelf.few) { Shelf.fetch(game, true) } }
@@ -91,7 +92,7 @@ fun DetailsPage(game: GameEntry, owned: Owned?, acts: List<PageButton>, onClose:
     var closed by remember { mutableIntStateOf(0) }
     fun close() { if (large != null) { large = null; closed++ } else onClose() }
     val facts = listOfNotNull(
-        bytes?.let { Fact("Size", Words.of(size(it))) }, room?.let { (name, n) -> Fact("Free", Words.of(size(n)), Words.of(name)) },
+        bytes?.let { Fact("Size", Words.of(size(it))) }, bytes?.let { net }?.let { Fact("Download", Words.of(size(it))) }, room?.let { (name, n) -> Fact("Free", Words.of(size(n)), Words.of(name)) },
         info.language?.let { Words.languages[it] }?.let { Fact("Language", it) }, info.controller?.let { Fact("Controller", Words.of(if (it == "yes") "Yes" else "Partly")) },
     )
 

@@ -23,7 +23,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /**
- * Where a list of lines stands. It always comes to rest with a whole line at its top; only the
+ * Where a list of lines stands. It comes to rest with a whole line at its top, or at its end; only the
  * last one at the bottom may be cut, which shows that there is more.
  */
 class ListPlace {
@@ -55,7 +55,8 @@ class ListPlace {
         /** The next line that begins at or below [y], or the last one. */
         fun after(tops: List<Int>, y: Int) = tops.firstOrNull { it >= y - 2 } ?: tops.lastOrNull() ?: 0
 
-        fun nearest(tops: List<Int>, y: Int) = tops.minByOrNull { kotlin.math.abs(it - y) } ?: 0
+        /** Where a finger's movement comes to rest. The [end] of the list is a place like any line's top: with a tall line at the top it may be far from both. */
+        fun nearest(tops: List<Int>, y: Int, end: Int) = (tops.filter { it < end } + end).minByOrNull { kotlin.math.abs(it - y) } ?: 0
 
         /** How far a list can go so that even at its end a whole line is at the top; never more than one [line] of empty space for that. */
         fun end(tops: List<Int>, height: Int, room: Int, line: Int): Int {
@@ -92,7 +93,7 @@ fun Lines(place: ListPlace, modifier: Modifier = Modifier, content: @Composable 
             repeat(3) { withFrameNanos { } }
             if (place.scroll.isScrollInProgress || picks.open != null) return@collect
             val at = place.scroll.value
-            val goal = if (input.inputMode == InputMode.Touch) ListPlace.nearest(place.tops, at) else ListPlace.after(place.tops, at)
+            val goal = if (input.inputMode == InputMode.Touch) ListPlace.nearest(place.tops, at, place.scroll.maxValue) else ListPlace.after(place.tops, at)
             if (gone.size > 200) gone.clear()
             // Something else may want the list elsewhere, such as a selected line that would be cut off.
             // The two would push it back and forth for ever; so each way is gone only once.

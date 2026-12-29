@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -715,8 +716,62 @@ val main = Thread.getAllStackTraces().keys.first { it.name.startsWith("SDK") }
         pictures()
     }
 
+    @Test fun `the sizes stand where the place is chosen`() {
+        // The page alone, on a phone with one storage.
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.os.storage.StorageManager::class.java)).addStorageVolume(
+            org.robolectric.shadows.StorageVolumeBuilder("primary", app.filesDir, "Phone", android.os.Process.myUserHandle(), android.os.Environment.MEDIA_MOUNTED).setIsPrimary(true).build())
+        val extra = com.directgames.stores.Part("x", "More levels", 2L shl 30, true, 1L shl 30)
+        Details.offer = { _, _ -> com.directgames.stores.Offer("1", 20L shl 30, 11L shl 30, emptyList(), listOf(extra)) }
+        scene.onActivity { a -> a.setContent { com.directgames.ui.InstallSheet(Owned(StoreId.EPIC, JSONObject().put("app", "0").put("title", "Alan Wake"))) {} } }
+        comes("Where"); settle(); shot("sizes-store")
+        rule.onNodeWithText("Download: 12 GB · On disk: 22 GB · ", substring = true).assertExists()
+        rule.onNodeWithText("Extras").performClick(); rule.waitForIdle()
+        rule.onAllNodesWithText("More levels", useUnmergedTree = true).onLast().performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Download: 11 GB · On disk: 20 GB · ", substring = true).assertExists()
+    }
+
+    @Test fun `a language that could not be asked for can be asked for again`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.os.storage.StorageManager::class.java)).addStorageVolume(
+            org.robolectric.shadows.StorageVolumeBuilder("primary", app.filesDir, "Phone", android.os.Process.myUserHandle(), android.os.Environment.MEDIA_MOUNTED).setIsPrimary(true).build())
+        var down = true
+        val languages = listOf(com.directgames.stores.Part("en", "English", 0, true), com.directgames.stores.Part("fi", "Finnish", 0, false))
+        Details.offer = { _, l -> if (l == "fi" && down) throw java.io.IOException("No connection") else com.directgames.stores.Offer("1", 20L shl 30, 11L shl 30, languages, emptyList()) }
+        scene.onActivity { a -> a.setContent { com.directgames.ui.InstallSheet(Owned(StoreId.EPIC, JSONObject().put("app", "0").put("title", "Alan Wake"))) {} } }
+        comes("Where"); settle(); rule.onAllNodesWithText("Again").assertCountEquals(0)
+        rule.onNodeWithText("Language").performClick(); rule.waitForIdle()
+        rule.onAllNodesWithText("Finnish", useUnmergedTree = true).onLast().performClick(); comes("No connection"); settle()
+        rule.onAllNodesWithText("Install").assertCountEquals(0)
+        down = false; rule.onNodeWithText("Again").performClick(); comes("Where"); settle()
+        rule.onNodeWithText("Install").assertIsEnabled(); rule.onAllNodesWithText("Again").assertCountEquals(0)
+    }
+
+    @Test fun `a port's files say what they take as a folder and as an archive`() {
+        val dir = File("build/games/sorr").absoluteFile.apply { deleteRecursively(); mkdirs() }
+        val exe = File(dir, "SorR.exe").apply { writeBytes(ByteArray(15 shl 20).also { java.util.Random(1).nextBytes(it) }) }
+        java.io.RandomAccessFile(File(dir, "levels.pak"), "rw").use { it.setLength(45L shl 20) }
+        Library.change("g2") { it.copy(exe = exe.path) }
+        val need = com.directgames.ports.PortCatalog.DataNeed("data", "Game files", "Choose the game in the app.", com.directgames.ports.PortCatalog.Delivery.IN_APP_PICKER, null, null, true)
+        val port = com.directgames.ports.PortCatalog.Port("sorr", "Streets of Rage Remake", "Streets of Rage Remake", emptyList(), "pc", "recomp", "On Android.", null, emptyList(),
+            listOf(com.directgames.ports.PortCatalog.Apk("alice/sorr", null, "https://x.y/a.apk", "a.apk", 48_000_000, null, "v1.2", "2026-12-01T10:00:00Z", "org.alice.sorr", setOf("aa"))), listOf(need), emptyList(), 26, true, emptySet(), listOf("recompa"), 5, "2026-11-01", "https://github.com/x/sorr")
+        val ports = com.directgames.ports.Ports
+        val was = ports.load
+        ports.load = { _, _ -> listOf(port) }
+        try {
+            rule.onAllNodesWithText("Recomps").onFirst().performClick(); comes("Files are here")
+            rule.onAllNodesWithText("Files are here").onFirst().performClick(); comes("New folder"); settle()
+            rule.waitUntil(8_000) { rule.onAllNodesWithText("On disk: 60 MB", substring = true).fetchSemanticsNodes().isNotEmpty() }; shot("sizes-port")
+            rule.onAllNodesWithText("New folder").onFirst().run { performScrollTo(); performClick() }; settle(); shot("sizes-port-list")
+            rule.onNodeWithText("about 15 MB", useUnmergedTree = true).assertExists(); rule.onAllNodesWithText("60 MB", useUnmergedTree = true).onFirst().assertExists()
+            rule.onAllNodesWithText("ZIP file").onFirst().performClick(); settle(); shot("sizes-port-zip")
+            rule.waitUntil(8_000) { rule.onAllNodesWithText("On disk: about 15 MB", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        } finally { ports.load = was; ports.list = emptyList(); ports.found = emptyMap(); ports.installed = emptyMap(); dir.deleteRecursively() }
+    }
+
     @Test fun `a game that is not installed opens its page`() {
         waking(); shot("page")
+        rule.onNodeWithText("Download").assertExists(); rule.onNodeWithText("4.7 GB").assertExists()
         for (t in listOf("Action", "2012", "Size", "Free", "Language", "Controller", "Yes")) rule.onNodeWithText(t).assertExists()
         rule.onAllNodesWithText("Epic").onLast().assertIsDisplayed()
         rule.onAllNodesWithText("Where").assertCountEquals(0)

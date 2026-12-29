@@ -122,7 +122,7 @@ class GameActivity : ComponentActivity() {
             setOnGenericMotionListener { _, e -> mouse(e) }
             setOnCapturedPointerListener { _, e -> captured(e); true }
         }
-        buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { relative || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { buttons.release(); menu = true }
+        buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { relative || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { pads?.release(); buttons.release(); menu = true }
         buttons.layout = Layout.of(entry.layout)
         buttons.visibility = View.GONE
         cover = ComposeView(this).apply { setContent { GameOverlay(this@GameActivity) } }
@@ -256,7 +256,7 @@ class GameActivity : ComponentActivity() {
                 put("\n== What the game was handed")
                 PadTrace(::put)
             }
-            ui.post { pads = Pads(this, trace = trace).apply { connect(first = r.asksSteam) } }
+            ui.post { pads = Pads(this, trace = trace, keys = PadKeys.ToGame { if (inGame) keyboard() }).apply { connect(first = r.asksSteam) } }
             if (ending) r.stop()
             // Wine's desktop stays open when the game is gone, so the game itself is watched.
             var quiet = 0
@@ -789,7 +789,8 @@ class GameActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(focus: Boolean) {
         super.onWindowFocusChanged(focus)
-        if (focus) { window.whole(); offerClip() }
+        // What is let go from now on another window hears of.
+        if (focus) { window.whole(); offerClip() } else pads?.release()
     }
 
     // ---- input

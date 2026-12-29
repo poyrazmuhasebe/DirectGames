@@ -169,6 +169,13 @@ object Downloads {
         finished?.invoke(entry)
     }
 
+    /** Android's name for the storage [folder] would lie on. An SD card or a USB drive has none. */
+    fun storage(folder: File): java.util.UUID? = runCatching {
+        var d = folder
+        while (!d.exists()) d = d.parentFile!!
+        app.getSystemService(StorageManager::class.java).getUuidForPath(d)
+    }.getOrNull()
+
     /** Free bytes where [folder] would lie. */
     fun free(folder: File): Long {
         var d: File? = folder

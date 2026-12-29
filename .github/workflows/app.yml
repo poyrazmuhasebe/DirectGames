@@ -3,12 +3,18 @@ on:
   push:
     branches: [main]
     paths: ['app/**', 'native/**', '*.gradle.kts', 'gradle*', '.github/workflows/app.yml']
+  # Suggestions from others: built and tested without any secret. pr-test.yml makes the app to try out of it.
+  pull_request:
+    paths: ['app/**', 'native/**', '*.gradle.kts', 'gradle*', '.github/workflows/app.yml']
   workflow_dispatch:
     inputs:
       small:
         description: 'Leave out code nobody uses'
         type: boolean
         default: true
+
+permissions:
+  contents: read
 
 concurrency:
   group: app-${{ github.ref }}
@@ -82,7 +88,7 @@ jobs:
           cmake -S extra -B "$RUNNER_TEMP/extra" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-30 -DANDROID_STL=c++_static
           cmake --build "$RUNNER_TEMP/extra"
           $N/llvm-strip -o ../app/src/main/jniLibs/arm64-v8a/liblsfg4fp16.so ../half/liblsfg4fp16.so
-          cp "$RUNNER_TEMP"/extra/lib{dgextra,gpuclock,dgshare,dgnet4,dgparent}.so ../app/src/main/jniLibs/arm64-v8a/
+          cp "$RUNNER_TEMP"/extra/lib{dgextra,gpuclock,dgshare,dgnet4,dgparent,dgretro}.so ../app/src/main/jniLibs/arm64-v8a/
           $N/llvm-readelf -d $(ls ../app/src/main/jniLibs/arm64-v8a/*.so | grep -v "libdgubi\|libdgrockstar") | grep NEEDED
           # Would only be in the way of the two hashes.
           cd .. && git status --short native | head
@@ -127,7 +133,7 @@ jobs:
             work-app-main-
       - name: App
         run: |
-          gradle --configuration-cache assembleRelease ${{ (github.event_name == 'push' || inputs.small) && '-Psmall' || '' }}
+          gradle --configuration-cache assembleRelease ${{ (github.event_name != 'workflow_dispatch' || inputs.small) && '-Psmall' || '' }}
           mkdir out && cp app/build/outputs/apk/release/app-release.apk out/DirectGames.apk
           ls -l out; sha256sum out/*
       # Handed over before the tests; a run counts only when they have passed.

@@ -1,5 +1,6 @@
 package com.directgames
 
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Bundle
 import android.view.KeyEvent
@@ -27,6 +28,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Opened once by an installer and now by its icon: Android would lay a second one over the open game.
+        if (!isTaskRoot && intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)) { finish(); return }
         enableEdgeToEdge()
         turn()
         setContent { AppTheme { Home(this) } }

@@ -116,7 +116,7 @@ object Library {
         (0 until a.length()).map { read(a.getJSONObject(it)) }
     }.getOrDefault(emptyList()).sortedWith(compareByDescending<GameEntry> { it.lastPlayed }.thenBy { it.name.lowercase() })
 
-    private fun read(o: JSONObject): GameEntry {
+    fun read(o: JSONObject): GameEntry {
         val parts = o.optJSONObject("parts") ?: JSONObject()
         val exe = File(o.getString("exe"))
         // Versions before 0.4 could read a name wrongly.
@@ -151,7 +151,14 @@ object Library {
 
     private fun save(games: List<GameEntry>) {
         val a = JSONArray()
-        for (g in games) a.put(
+        for (g in games) a.put(toJson(g))
+        // Written beside the old file first, so a full disk cannot empty the library.
+        val next = File(Paths.library.path + ".new")
+        next.writeText(a.toString())
+        next.renameTo(Paths.library)
+    }
+
+    fun toJson(g: GameEntry): JSONObject =
             JSONObject().put("id", g.id).put("name", g.name).put("exe", g.exe).put("arguments", g.arguments).put("played", g.lastPlayed)
                 .apply { if (g.variables.isNotEmpty()) put("variables", g.variables); g.size?.let { put("size", it) }; g.limit?.let { put("limit", it) }; g.sync?.let { put("sync", it) }; g.saveFolder?.let { put("saveFolder", it) } }
                 .apply { g.windowsParts?.let { put("windowsParts", JSONArray(it.map { p -> p.id })) } }
@@ -162,12 +169,6 @@ object Library {
                 .apply { g.cores?.let { put("cores", it) }; g.coresSeen?.let { put("coresSeen", it) }; g.card?.let { put("card", it) }; g.battleye?.let { put("battleye", it) }; if (g.mac) put("mac", true); if (g.account) put("account", true) }
                 .put("artDate", g.artDate).put("ownArt", g.ownArt.joinToString(" ") { it.name })
                 .put("parts", JSONObject().apply { g.parts.forEach { (t, n) -> put(t.name, n) } })
-        )
-        // Written beside the old file first, so a full disk cannot empty the library.
-        val next = File(Paths.library.path + ".new")
-        next.writeText(a.toString())
-        next.renameTo(Paths.library)
-    }
 
     @Synchronized fun put(game: GameEntry) = save(load().filter { it.id != game.id } + game)
 

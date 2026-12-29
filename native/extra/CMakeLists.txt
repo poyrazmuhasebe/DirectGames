@@ -34,3 +34,11 @@ add_executable(dgparent parent.c)
 set_target_properties(dgparent PROPERTIES OUTPUT_NAME "libdgparent.so")
 target_compile_options(dgparent PRIVATE -fvisibility=hidden -Wall)
 target_link_options(dgparent PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s)
+
+# Plays games of old consoles with engines in the libretro form.
+set(R ${CMAKE_CURRENT_SOURCE_DIR}/../retro)
+add_library(dgretro SHARED ${R}/host.cpp ${R}/jni.cpp)
+target_include_directories(dgretro PRIVATE ${R}/include)
+target_compile_options(dgretro PRIVATE -fvisibility=hidden -O2)
+target_link_libraries(dgretro PRIVATE EGL GLESv3 android log aaudio mediandk dl z)
+target_link_options(dgretro PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s)

@@ -22,6 +22,9 @@ data class Phone(val gpu: String) {
     /** Our own driver works on Adreno 600 and newer. Elsewhere the phone's driver is the safe choice. */
     val wantsTurnip get() = family == Family.ADRENO && model >= 600
 
+    /** Draws old consoles' games at the display's own size with ease. */
+    val strong get() = family == Family.ADRENO && model in 730..999 || family == Family.MALI && model in 715..999
+
     companion object {
         private val own: Phone by lazy { Phone(readRenderer()) }
         /** For tests. */

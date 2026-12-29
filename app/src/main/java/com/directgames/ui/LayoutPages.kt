@@ -47,9 +47,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-/** Everything about playing by touch and with a controller; in a [game] its layout may be its own. [version] redraws what is no state. */
+/** Everything about playing by touch and with a controller; in a [game] its layout may be its own. [version] redraws what is no state. [keys]: a controller's buttons can be keys there. */
 @Composable
-fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, changed: () -> Unit, redraw: () -> Unit, onEdit: () -> Unit, onMeasure: (() -> Unit)? = null, onPick: (String?) -> Unit) = version.let {
+fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, changed: () -> Unit, redraw: () -> Unit, onEdit: () -> Unit, onMeasure: (() -> Unit)? = null, keys: Boolean = true, onPick: (String?) -> Unit) = version.let {
     ShownPick(how, changed)
     LayoutLines(layout, game, onEdit) { onPick(it); changed() }
     LooksPicks(how, changed, redraw)
@@ -57,7 +57,7 @@ fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, ch
     if (SecondScreen.of(LocalContext.current) != null) Pick("Second screen", listOf(Option("Off", SecondScreen.OFF), Option("Touchpad", SecondScreen.TOUCHPAD)), how.secondScreen) { how.secondScreen = it; changed() }
     Line("Keyboard in text boxes", onOff(how.autoKeyboard)) { how.autoKeyboard = !how.autoKeyboard; changed() }
     Pick("Pointer speed", percents(60, 90, 120, 160, 200), how.pointerSpeed) { how.pointerSpeed = it; changed() }
-    RealPadLines(how, true, changed, onMeasure)
+    RealPadLines(how, true, changed, onMeasure, keys)
 }
 
 @Composable
@@ -71,11 +71,13 @@ internal fun LooksPicks(how: Handling, changed: () -> Unit, redraw: () -> Unit) 
 }
 
 @Composable
-private fun RealPadLines(how: Handling, mouse: Boolean, changed: () -> Unit, onMeasure: (() -> Unit)? = null) {
+private fun RealPadLines(how: Handling, mouse: Boolean, changed: () -> Unit, onMeasure: (() -> Unit)? = null, keys: Boolean = mouse) {
     Pick("Vibration", percents(0, 50, 75, 100, off = true), how.vibration) { how.vibration = it; changed() }
     Pick("Stick dead zone", percents(0, 5, 10, 15, 20, off = true), how.deadZone) { how.deadZone = it; changed() }
     GyroLines(how, mouse, changed, onMeasure)
     Line("Swap A/B and X/Y", onOff(how.swapButtons)) { how.swapButtons = !how.swapButtons; changed() }
+    // A stream has no keyboard, and an old console none either.
+    if (keys) PadKeysLine(how, changed)
 }
 
 /** 150 = "1.5x". */
@@ -346,13 +348,13 @@ private fun Tile(chosen: Boolean, onClick: () -> Unit, content: @Composable () -
     Box(Modifier.aspectRatio(1f).choice(shape, 1.06f, onClick = onClick).background(if (chosen) Cyan.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f)).border(1.dp, if (chosen) Cyan else Color.White.copy(alpha = 0.12f), shape).padding(9.dp)) { content() }
 }
 
-/** What a control does: a key, the mouse or a controller's button; [several] may be pressed together. */
+/** What a control does: a key, the mouse or a controller's button; [several] may be pressed together. [onRestore]: it has work of its own to go back to. */
 @Composable
-private fun ActSheet(now: List<Int>, several: Boolean, onClose: () -> Unit, onPick: (List<Int>) -> Unit) {
-    var tab by remember { mutableIntStateOf(now.firstOrNull()?.let { if (Act.isPad(it)) 2 else if (it and Act.MOUSE != 0 || it == Act.TYPE) 1 else 0 } ?: 2) }
+internal fun ActSheet(now: List<Int>, several: Boolean, onClose: () -> Unit, onRestore: (() -> Unit)? = null, onPick: (List<Int>) -> Unit) {
+    var tab by remember { mutableIntStateOf(now.firstOrNull()?.let { if (Act.isPad(it)) 2 else if (it and Act.MOUSE != 0 || it == Act.TYPE) 1 else 0 } ?: if (onRestore != null) 0 else 2) }
     var chosen by remember { mutableStateOf(now) }
     var touched by remember { mutableStateOf(false) }
-    Sheet("Action", onClose, scroll = false, tabs = listOf("Keyboard", "Mouse", "Controller"), tab = tab, onTab = { tab = it }, bottom = if (several) ({ PillButton("Done", main = true) { onClose() } }) else null) {
+    Sheet("Action", onClose, scroll = false, tabs = listOf("Keyboard", "Mouse", "Controller"), tab = tab, onTab = { tab = it }, bottom = if (several) ({ onRestore?.let { PillButton("Restore") { it() } }; PillButton("Done", main = true) { onClose() } }) else null) {
         SheetList {
             items(listOf(Names.keyboard, Names.mouse, Names.pad)[tab]) { a ->
                 Line(a.long, chosen = a.act in chosen) {

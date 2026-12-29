@@ -110,6 +110,8 @@ class MacScreen : ComponentActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Made here, before anything draws: made by two threads at once, it ended the first drawing with an error.
+        com.directgames.stores.Shelf.pictures
         // Made anew by Android after the process had gone: there is no game to come back to.
         val entry = Library.load().firstOrNull { it.id == intent.getStringExtra("game") }
         if (entry == null || state != null) { finish(); return }
@@ -231,7 +233,7 @@ class MacScreen : ComponentActivity() {
                 intent.getStringArrayExtra("args")?.takeIf { it.isNotEmpty() }?.let { e.nativeSetStoreArgs(it) }
                 e.nativeSetPlayerArgs(Runner.split(entry.arguments).toTypedArray())
                 e.nativeSetUserEnv(Runner.variables(entry.variables).map { "${it.key}=${it.value}" }.toTypedArray())
-                ui.post { pads = Pads(this, pad).apply { connect() } }
+                ui.post { pads = Pads(this, pad, keys = PadKeys.ToGame({ arrow.used = true }) { if (inGame) keyboard() }).apply { connect() } }
                 val driver = Components.chosen(PartType.DRIVER, entry.parts[PartType.DRIVER])?.let { Components.driverFile(it.dir) }
                 val data = Mac.data(entry).apply { mkdirs() }
                 val code = e.nativeRunGame(
@@ -458,7 +460,7 @@ class MacScreen : ComponentActivity() {
         if (started && isFinishing && !leaving && !over) { Mac.ended(frames, "closed from outside", null); Process.killProcess(Process.myPid()) }
     }
 
-    override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus) window.whole() }
+    override fun onWindowFocusChanged(focus: Boolean) { super.onWindowFocusChanged(focus); if (focus) window.whole() else pads?.release() }
 
     // ---- input
 

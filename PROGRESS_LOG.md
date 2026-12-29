@@ -2,6 +2,56 @@
 
 Versions: the owner started the count again on 2026-12-23, 9:09 PM EST. After 0.8.3 comes 0.0.1, then 0.0.2, 0.0.3 and so on, one step each time. Android's version code stays at 23 for all of them until a stable release (owner, 9:10 PM EST); it must never go below 23, or the phone refuses the update.
 
+## 2026-12-29 6:47 AM EST — Tasks > Performance no longer springs back up (main)
+- Mali tester (Telegram, 0.8.0, Mali-G720, video): the page went back to the top by itself. Cause: moved by a finger a list came to rest at the nearest top of a line; with the tall processor card at the top that was the card's own top, also from the very end of the list. Fix: the end of a list is a resting place too (`ListPlace.nearest`), for all menus.
+- Proof: `a page moved to its end with a finger stays there` fails without the fix (run 52513393466) and passes with it (run 52513389272, all jobs green). A first version of the test passed without the fix: the test menu counts as moved by a controller, so touch has to be said. NOT device-tested.
+- Backup main-before-performance-scroll. His second point (variables: one per line) needs nothing.
+- The Red Magic tests #7, #9, #14, #15 at the moment and merges #15 if good.
+
+## 2026-12-29 6:30 AM EST — Pull request #9 merged, Claude reviews by itself (main)
+- Claude's review runs by itself (secret set 6:23 AM, feat/claude-review merged, backup main-before-claude-review): first run on #9 took ~90 s, verdict ready, one small point: "Not enough space" can be shown wrongly when a stopped copy or ZIP move is continued (`Fill.Rooms()` counts the whole size, `PortData.needs()` does not). OPEN, small.
+- #9 (sizes before an installation, poyrazmuhasebe) merged at 6e76b2d9 after reading its last commit eacd08a and with all five jobs green (run 52509716070). Backup main-before-install-sizes. NOT device-tested.
+- #15 (on-screen controller there from the start, issue #10): read, harmless, small, green, CodeRabbit without a finding, fits with #9. Waits for the user's word.
+- Next: #7, #9, #14 to be tried on the Odin when the screen is free; then the next release (user's word).
+
+## 2026-12-29 6:20 AM EST: #7 and #14 of poyrazmuhasebe merged (owner, 6:11 AM: "merge them if ready")
+- #7: a controller's buttons as keys and mouse. All tests green together with Retro; tried by lgc2935 on an RG477V and an Odin 3 before the pointer became slower. #14: sound of videos (Dragon Quest Builders 2, #11; tried by zdyyy95); new parts parts-9856e758 from media run 52501455056.
+- Read in full before merging: nothing harmful. Backup refs/backup/20261229/main-before-pr7-pr14.
+- #9 (sizes) waits: CodeRabbit found a refused move that would fit, and no "Again" after a failed request.
+- Next: this build on the Odin.
+
+## 2026-12-29 6:15 AM EST: 0.8.1 RELEASED (tag 1e537041, release run 52507485087), README in a new shape
+- Seven files; the plain one is byte for byte the tested build. Installed on the Odin.
+- README: badges, contents, sections to open, and a line that AI tools are used in development (owner, 6:09 AM). The next release text keeps "What's new" there up to date.
+
+## 2026-12-29 6:10 AM EST: 0.8.1 with Retro (owner, 6:02 AM: "release 0.8.1 with retro instead, then look at the pull requests")
+- In it: everything of feat/retro and Saves > Retro (feat/retro-saves, backup and restore proven on the Odin). Build 9bab8a39, run 52506770024.
+- Pull requests of others now get CodeRabbit's look, all tests and an app to try beside the real one (pr-test.yml, no secrets; GitHub blocks pull_request_target by default, so old builds go once a day). First use: #9 and #7.
+
+## 2026-12-29 5:05 AM EST: the owner's test, memory cards, a rare freeze (feat/retro 47c0d82e, on the Odin)
+- Owner, 4:17-4:22 AM: Burnout 3 "works well" (59.9 a second, WFG 120, memory card, states). "wrap it up" at 5:01 AM.
+- Fixed: memory cards of PlayStation 2 lay among the engine's own files and would have gone with the app; now a link to DirectGames/Retro/saves/ps2/memcards, what was there moves (owner's card compared, same). Dreamcast: a card for each game, with the saves.
+- Fixed: about 2 of 100 starts closed at once ("Reading a state that was created after the snapshot"): Shelf was made while the first picture was drawn; now before it, also for Mac games.
+- OPEN, cause unknown: Burnout 3 sometimes stands still at its first LOADING bar, about 8 s after the start (0 a second, sound gone, menu works). With WFG on 4 times (2 of 8 in the counted row, none in 13 after it and none in 12 at the end); off: 0 of 17; the engine alone (bench): 0 of about 40 fresh starts and 60 restarts with a state loaded. The emulated processor's thread runs without its cycle count moving (MTGS.c mtgs_wait_or_wedge gives doubles once a second). Loading a state does not free it.
+- Next for it: /sdcard/Download/cardtest/many.sh (many starts, keeps the stacks of a freeze), then registers and code at the spot; try without ONCE, LSFG instead of WFG, ARMSX2.
+- Not done: a whole race, changing discs, adding one console's folder, long play.
+- Lesson: a frozen game's picture is older than the last thing I did; the first suspect (loading a state) was wrong. Look at the picture before, too.
+
+## 2026-12-29 12:45 AM EST: Retro tab, every game tried in the app (feat/retro, on the Odin)
+- All 111 games of 31 consoles started from the app on the Odin 3 Portal: right picture, their console's speed, no crash. Controls with the real controller in Sonic, Metal Slug 3 (coin, start), San Andreas (stick) and Wii Sports (pointer); a finger in New Super Mario Bros. (DS). Not played further than their first scenes.
+- Red Magic 12 Pro (strict SELinux), build 231d0df5: PlayStation 2, GameCube, PSP, Dreamcast with on-screen buttons at full speed. New Super Mario Bros. needs the console's own files there.
+- Fixed on the way: .7z of older versions; saved states 160 to 17 MB; the place is kept when the app is left (Load where you stopped); the app's icon closed the open game, also for Windows games (MainActivity was singleTask); very short presses; Nunchuk and the pointer's height on the Wii; rings in the tube look; covers missing at libretro's server come from its GitHub; a missing BIOS opens the page to choose it.
+- Frame generation gets only new pictures: San Andreas 30 to 60 (LSFG x2).
+- Open: discs changed in a game with several (none at hand), Famicom Disk System, Game Boy Color and SG-1000 (no games at hand), Mali phones, long play.
+
+## 2026-12-28 11:35 PM EST: Retro tab, games of old consoles (feat/retro, first test on the Odin)
+- Owner, 10:21-10:34 PM: a Retro tab with each console as a tile and its games behind it; a folder with all games or one console's folder is added, BIOS found by itself, covers fetched; settings per console in and out of a game; side menu, frame generation where possible; build all, test all, an app in the morning.
+- Built: native/retro (libdgretro.so, our own host for libretro engines: OpenGL ES, Vulkan and plain pictures, sound, saved states), retro/ (34 consoles, 35 engines from buildbot.libretro.com, covers from thumbnails.libretro.com, BIOS by name and MD5), ui/RetroPages.kt, ui/RetroOverlay.kt. Process ":retro", one engine per process.
+- Settings come from the engines themselves; a short list first, the rest behind "All settings"; for one game or for all of a console.
+- Host alone (bench, about 110 games of 31 consoles on the Odin 3 Portal): every one draws and runs at its console's speed, states saved and loaded.
+- App e26f31fb (run 52446864901, green), Odin: Roms folder on the SD card added, 31 consoles and 111 games at once, covers, PlayStation 2 with LSFG 60 to 120, states with pictures, side menu.
+- Mistakes: covers one after another (now four at a time), "Load state" only after the menu was opened again, two DS screens above each other on a wide display.
+
 ## 2026-12-28 10:19 PM EST: 0.8.0 RELEASED (tag 94601558, release run 52439849592)
 - Seven files; the plain one has the same contents as the tested build. On the Odin and the Red Magic.
 - Finished branches feat/eac and fix/store-signin removed, kept as refs/backup/20261228/branches/.

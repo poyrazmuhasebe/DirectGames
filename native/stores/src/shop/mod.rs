@@ -67,17 +67,21 @@ pub trait Task: Send + Sync {
     fn check(&self) -> Res<()> { if self.stop().load(Ordering::Relaxed) { Err(Wrong::Stopped) } else { Ok(()) } }
 }
 
-/// A language or an extra (DLC and the like).
+/// A language or an extra (DLC and the like): bytes on disk and over the net.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Part { pub id: String, pub name: String, pub bytes: u64, pub on: bool }
+pub struct Part { pub id: String, pub name: String, pub bytes: u64, pub download: u64, pub on: bool }
 
 /// A game of the account. `data` is for the store alone and comes back with every request.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Owned { pub app: String, pub title: String, pub cover: Option<String>, pub wide: Option<String>, pub logo: Option<String>, pub steam: Option<u32>, pub data: Value }
 
+/// What the extras `ids` have in common, so that it is there and loaded only once.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shared { pub ids: Vec<String>, pub bytes: u64, pub download: u64 }
+
 /// What an installation would be: bytes on disk and over the net, without the extras.
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct Offer { pub version: String, pub bytes: u64, pub download: u64, pub languages: Vec<Part>, pub extras: Vec<Part> }
+pub struct Offer { pub version: String, pub bytes: u64, pub download: u64, pub languages: Vec<Part>, pub extras: Vec<Part>, pub shared: Vec<Shared> }
 
 /// Whether the first bytes of a Mac's program show a part for its newer, ARM processors; None = it is no such program.
 pub fn arm(head: &[u8]) -> Option<bool> {
@@ -196,7 +200,7 @@ impl Owned {
     pub fn write(&self) -> Value { json!({ "app": self.app, "title": self.title, "cover": self.cover, "wide": self.wide, "logo": self.logo, "steam": self.steam, "data": self.data }) }
 }
 
-fn parts(p: &[Part]) -> Value { p.iter().map(|p| json!({ "id": p.id, "name": p.name, "bytes": p.bytes, "on": p.on })).collect() }
+fn parts(p: &[Part]) -> Value { p.iter().map(|p| json!({ "id": p.id, "name": p.name, "bytes": p.bytes, "download": p.download, "on": p.on })).collect() }
 
 impl Start {
     /// The game is the one for a Mac: it has no Windows, and `prefix` holds its "home".
@@ -249,7 +253,7 @@ pub fn call(shop: &dyn Shop, what: &str, args: &Value, task: &dyn Task) -> Res<V
         "signed" => json!(shop.signed(&text(args, "url"), args["page"].as_str())?),
         "sign_out" => { shop.sign_out(); Value::Null }
         "owned" => shop.owned()?.iter().map(Owned::write).collect(),
-        "offer" => { let o = shop.offer(&game(), args["language"].as_str())?; json!({ "version": o.version, "bytes": o.bytes, "download": o.download, "languages": parts(&o.languages), "extras": parts(&o.extras) }) }
+        "offer" => { let o = shop.offer(&game(), args["language"].as_str())?; json!({ "version": o.version, "bytes": o.bytes, "download": o.download, "languages": parts(&o.languages), "extras": parts(&o.extras), "shared": o.shared.iter().map(|s| json!({ "ids": s.ids, "bytes": s.bytes, "download": s.download })).collect::<Vec<_>>() }) }
         "install" => {
             let wish = Wish { folder: text(args, "folder").into(), language: some(args, "language"), extras: strings(&args["extras"]) };
             let i = shop.install(&game(), &wish, task)?;

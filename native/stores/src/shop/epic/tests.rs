@@ -178,6 +178,29 @@ fn the_library_over_the_net() {
 }
 
 #[test]
+fn what_two_extras_share_counts_once() {
+    let (web, at) = Web::open();
+    let (epic, _) = shop(&at);
+    let mut studio = Studio::default();
+    let (exe, both, same) = (bytes(1, 2000), bytes(2, 3000), bytes(3, 4000));
+    // One file belongs to both extras; two others hold the same pieces, and so does the last with the game itself.
+    studio.publish(&web, &at, "Bird", "1", &[("Bird.exe", &[], exe.clone()), ("both.pak", &["hd", "maps"], both), ("hd.pak", &["hd"], same.clone()), ("maps.pak", &["maps"], same), ("more.pak", &["maps"], exe)]);
+    let game = bird();
+    let o = epic.offer(&game, None).unwrap();
+    let extra = |id: &str| o.extras.iter().find(|e| e.id == id).unwrap().clone();
+    let (hd, maps) = (extra("tag:hd"), extra("tag:maps"));
+    assert_eq!((hd.bytes, maps.bytes), (7000, 3000 + 4000 + 2000));
+    assert_eq!(hd.download, maps.download, "what the game has already is not loaded for an extra");
+    assert_eq!(o.shared.len(), 1, "{:?}", o.shared);
+    let s = &o.shared[0];
+    assert_eq!((s.ids.as_slice(), s.bytes, s.download), (&["tag:hd".to_string(), "tag:maps".to_string()][..], 3000, hd.download));
+    // As the installation loads it.
+    let b = epic.main_build(&game).unwrap();
+    let all = super::files::loads(&b, &["tag:hd".into(), "tag:maps".into()]);
+    assert_eq!(all, (o.bytes + hd.bytes + maps.bytes - s.bytes, o.download + hd.download + maps.download - s.download));
+}
+
+#[test]
 fn a_game_is_installed_stopped_updated_and_repaired() {
     let (web, at) = Web::open();
     let (epic, _) = shop(&at);
@@ -194,6 +217,7 @@ fn a_game_is_installed_stopped_updated_and_repaired() {
     assert_eq!((o.version.as_str(), o.bytes), ("1", base + 3000));
     assert_eq!(o.languages.iter().map(|l| (l.id.as_str(), l.bytes, l.on)).collect::<Vec<_>>(), [("en", 2000, false), ("de", 3000, true)]);
     assert_eq!(o.extras.iter().map(|l| (l.id.as_str(), l.name.as_str(), l.bytes)).collect::<Vec<_>>(), [("tag:hd_pack", "hd pack", 5000), ("dlc:Hat", "A Hat", 1500)], "the song has no files");
+    assert!(o.extras.iter().all(|e| e.download > 0), "{:?}", o.extras);
     assert_eq!(epic.newest(&game).unwrap().as_deref(), Some("1"));
 
     // Stopped on the way.
