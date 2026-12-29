@@ -340,7 +340,8 @@ struct Engine {
     /// Set DG_TRACE to print every message (for the headless test).
     trace: bool,
     /// Set DG_SHOTS to a folder to save a picture of the game every two seconds (also for tests).
-    shots: Option<(String, Instant)>,
+    /// Pictures for tests: the folder, when the next one of the windows is due, and of a game.
+    shots: Option<(String, Instant, Instant)>,
 }
 
 /// Starts the engine. `name` is the socket the Wine processes connect to.
@@ -362,7 +363,7 @@ pub fn start(name: &str, width: i32, height: i32, hz: f32, nits: [i32; 3]) -> st
             turn: Turn::No,
             cursor: Cursor { layer: None, image: None, hot: (0, 0), x: width / 2, y: height / 2, shown: false, resting: false, moved: now },
             cursors: HashMap::new(), pointing: 0, clip: false, fence: Area { x: 0, y: 0, w: width, h: height }, longest: Duration::ZERO, asked: 0.0, limit: None, shape: Shape::Whole, options: [0; 2], look: Look::default(), shaders: None, looking: false, post: None, failures: 0, stats_due: now, told: now, late: 0, trace: std::env::var_os("DG_TRACE").is_some(),
-            shots: std::env::var("DG_SHOTS").ok().map(|f| (f, now)),
+            shots: std::env::var("DG_SHOTS").ok().map(|f| (f, now, now)),
         }.run()
     })?;
     Ok(handle)
@@ -685,6 +686,16 @@ impl Engine {
                 if v[0] as usize != c.buffers.len() || c.buffers.len() >= c.expected || b.size() != c.size { return false; }
                 c.buffers.push(b);
             }
+            (dglink::ROLE_FRAMES, kind::MAKE) => {
+                let Some(c) = self.chains.get_mut(&id) else { return false };
+                if v[0] as usize != c.buffers.len() || c.buffers.len() >= c.expected { return false; }
+                let Some((b, file, row, packed)) = Buffer::for_game(c.size.0 as u32, c.size.1 as u32, v[1] as u32) else {
+                    log(&format!("no {}x{} buffer of kind {} for the game", c.size.0, c.size.1, v[1]));
+                    return dglink::send(fd, &Message::new(kind::MADE, &[-1]), None).is_ok();
+                };
+                c.buffers.push(b);
+                return dglink::send(fd, &Message::new(kind::MADE, &[v[0], row as i32, packed as i32]), Some(file)).is_ok();
+            }
             (dglink::ROLE_FRAMES, kind::PRESENT) => {
                 let Some(c) = self.chains.get_mut(&id) else { return false };
                 let b = v[0] as usize;
@@ -694,7 +705,7 @@ impl Engine {
                 let now = post::now();
                 let back = std::mem::take(&mut c.way.back);
                 c.way.add(5, back, now);
-                if let Some((folder, due)) = self.shots.as_mut().filter(|s| s.1 <= Instant::now()) {
+                if let Some((folder, _, due)) = self.shots.as_mut().filter(|s| s.2 <= Instant::now()) {
                     *due = Instant::now() + Duration::from_secs(2);
                     if let Some(f) = &extra { dglink::wait_readable(f.as_raw_fd(), 500); }
                     c.buffers[b].save(&format!("{folder}/shot-{:03}.raw", self.started.elapsed().as_secs()));
@@ -1026,7 +1037,7 @@ impl Engine {
         let Some((_, w, h)) = &self.surface else {
             // Tests have no display; they get a picture of the windows. What is drawn too early for the next one waits.
             self.windows.dirty = self.shots.as_ref().is_some_and(|s| s.1 > Instant::now());
-            if let Some((folder, due)) = self.shots.as_mut().filter(|s| s.1 <= Instant::now()) {
+            if let Some((folder, due, _)) = self.shots.as_mut().filter(|s| s.1 <= Instant::now()) {
                 *due = Instant::now() + Duration::from_secs(1);
                 let (d, chains) = (&self.desktop, &self.chains);
                 if let Some(b) = Buffer::drawable(d.w as u32, d.h as u32) {

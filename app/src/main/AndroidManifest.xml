@@ -28,10 +28,11 @@
         <!-- Which of pack/variants this is, written by pack/variant.py; its updates have the same ending. -->
         <meta-data android:name="variant" android:value="v:" />
         <meta-data android:name="android.game_mode_config" android:resource="@xml/game_modes" />
+        <!-- Not singleTask: a tap on the app's icon would close the game that is open above it. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density">
             <intent-filter>
@@ -76,6 +77,16 @@
             android:screenOrientation="sensorLandscape"
             android:theme="@style/Game"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <!-- An engine for an old console starts once in a process, too. -->
+        <activity
+            android:name=".retro.RetroScreen"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:process=":retro"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Game"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density" />
+        <service android:name=".retro.RetroService" android:exported="false" android:process=":retro" />
         <service android:name=".play.MacService" android:exported="false" android:process=":mac" />
         <service android:name=".stores.MacSteamService" android:exported="false" android:process=":macsteam" />
         <service android:name=".play.PlayService" android:exported="false" />

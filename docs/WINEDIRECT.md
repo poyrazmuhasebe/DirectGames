@@ -1,6 +1,6 @@
 # WineDirect
 
-WineDirect is the part of DirectGames that lets Windows programs show themselves on an Android phone without a Linux desktop system in between. This page explains what that means, how it works, and how it came to be.
+WineDirect is the part of DirectGames that lets Windows programs show themselves on an Android phone without a Linux desktop system in between. This page explains what that means, how it works, and how it came to be. It describes version 0.8.0.
 
 ## In one minute
 
@@ -24,8 +24,8 @@ WineDirect leaves the display server out. Wine talks to the app itself, through 
 
 - **One program less** that has to run, use memory and stay in step with the game.
 - **The picture is not copied by us.** The game draws straight into the memory the display reads.
-- **Less to install.** No X11 or Wayland libraries, no window manager.
-- **The app knows what is going on**: which window is the game, when a picture is ready, when it has really appeared, whether a text box is being used. That is what frame limits, frame generation, the HUD and the phone's keyboard work with.
+- **Less to install.** No X11 or Wayland server, no window manager.
+- **The app knows what is going on**: which window is the game, when a picture is ready, when it has really appeared, whether a text box is being used. That is what frame limits, frame generation, the HUD, the phone's keyboard and the automatic fit of gyro aiming work with.
 
 What it does not do: it does not make the graphics chip or the processor faster, and it does not make more games compatible. That is the work of Wine, DXVK, VKD3D-Proton, FEX, Box64 and the graphics drivers.
 
@@ -34,9 +34,9 @@ What it does not do: it does not make the graphics chip or the processor faster,
 | Piece | Where it runs | Written in | Size | Its job |
 |---|---|---|---|---|
 | [winedirect.drv](../wine/winedirect.drv) | inside Wine | C | about 1,800 lines | tells the app about windows, brings touch and keys back |
-| [dgvk](../native/dgvk) | inside the game | Rust | about 3,100 lines | gives the game its screen buffers |
+| [dgvk](../native/dgvk) | inside the game | Rust | about 3,400 lines | gives the game its screen buffers |
 | [dglink](../native/dglink) | between the two sides | Rust | about 300 lines | the messages |
-| [dgscreen](../native/dgscreen) | inside the app | Rust | about 2,600 lines | puts everything on the display |
+| [dgscreen](../native/dgscreen) | inside the app | Rust | about 3,900 lines | puts everything on the display |
 
 "WineDirect" is the name of the first piece, and often used for all four together.
 
@@ -50,11 +50,22 @@ What it does not do: it does not make the graphics chip or the processor faster,
 
 Upscaling, effects and frame generation are the exception: they make a new picture, so there is a step on the graphics chip in between, but only while they are switched on.
 
-To be exact about "not copied": this is about our part. Android's own display system may still combine layers on the graphics chip, for example when the picture has to be turned because the screen is built in upright. The app cannot forbid that.
+To be exact about "not copied": this is about our part. Android decides at every refresh who puts the layers on the screen: the display chip by itself, or the graphics chip, which then has less time for the game. The app cannot command that, but it can make the first way possible, see below.
+
+### Leaving the graphics chip to the game
+
+Many screens are built in upright, so a game's picture has to be turned on its way out. The display chip of Snapdragon phones can turn a picture by itself, but only if it lies in memory in Qualcomm's compressed form. Since 0.7 the app sees to that:
+
+- dgvk asks for compressed buffers on phones that have them.
+- Windows and the mouse pointer are drawn already turned, so they need no turning at all.
+- A buffer the display chip reads by itself comes back a refresh later. So the game gets a few more of them, and does not have to wait.
+- Android only hears about a change when there is one. A window that stays where it is costs nothing.
+
+Together with other work on speed this brought between 1.4 and 3.3 times as many pictures a second in a test program that draws hardly anything; the numbers are on the [front page](../README.md#speed). Games that keep the graphics chip busy gain less.
 
 ### Everything that is not a game picture
 
-Launchers, message boxes and settings windows are drawn by Wine with the processor into ordinary memory, which the app reads. winedirect.drv reports where each window is, how large it is, which one lies on top, and which part of it has changed.
+Launchers, message boxes and settings windows are drawn by Wine with the processor into ordinary memory, which the app reads. This happens beside the game, in a thread of its own. winedirect.drv reports where each window is, how large it is, which one lies on top, and which part of it has changed.
 
 It does not manage the windows. Wine keeps its own desktop and stacks, moves and activates windows as Windows does, so no window manager is needed. The app draws three layers: the game, ordinary windows over it with holes where the game shows, and the mouse pointer on top, so that moving the pointer never disturbs the game's picture.
 
@@ -66,11 +77,25 @@ Controllers take another way, straight to the game through shared memory, with t
 
 ### The messages
 
-All of this goes over local sockets, connections that exist only inside the phone. Every message has the same small size, 64 bytes: what kind it is, and up to 15 numbers. A file handle can travel with it, which is how memory and fences are shared. There are 33 kinds; the list is in [dglink](../native/dglink/src/lib.rs).
+All of this goes over local sockets, connections that exist only inside the phone. Every message has the same small size, 64 bytes: what kind it is, and up to 15 numbers. A file handle can travel with it, which is how memory and fences are shared. There are 35 kinds; the list is in [dglink](../native/dglink/src/lib.rs).
 
 ### OpenGL games
 
 OpenGL is turned into Vulkan by Zink, a part of [Mesa](https://gitlab.freedesktop.org/mesa/mesa). Mesa also expects a display server, so it got a small part of its own ([platform_direct.c](../wine/opengl/platform_direct.c)). After that, OpenGL pictures take the same way as all others.
+
+### Games with Easy Anti-Cheat
+
+These games need a Wine made for Linux on a PC, because Easy Anti-Cheat's own part for Linux is made for that. Since 0.8.0 the app has one, with a small Linux around it, but still without a display server:
+
+- winedirect.drv is built for this Wine, too, and speaks the same messages.
+- The game and Wine are PC programs and are translated by FEX. Vulkan is not: FEX hands these calls to a dgvk and a graphics driver made for ARM, so drawing itself is not slowed down by translation.
+- There is no Android inside this small Linux, so dgvk cannot ask for display buffers. Here **the app makes them** and sends each one over. From there on everything is as above, and nothing is copied.
+
+How the rest of it works is told in [native/fexlinux](../native/fexlinux/README.md).
+
+### Pictures that do not come from Windows
+
+Mac games and games streamed from Xbox have no Wine, so winedirect.drv and dgvk have nothing to do there. Their pictures go to Android's display directly. When upscaling, effects or frame generation are switched on, they pass through dgscreen as well, so all games have the same choices.
 
 ## How it came to be
 
@@ -94,11 +119,19 @@ First came the risky questions: does Wine run in a plain Android process with on
 - **Drivers do not all mean the same by a buffer.** The free PanVK drivers for Mali draw plain rows, while the phone's display may expect a compressed form. The result is a picture of stripes, so these drivers are given plain buffers.
 - **32-bit games** can only use memory at low addresses. Where a driver cannot place its memory there, dgvk does it.
 
+### Since then
+
+- **0.7, 25 December:** the display chip can show games by itself on Snapdragon phones. With that and other work on speed, Vulkan went from 3144 to 4306 pictures a second in the test program, OpenGL from 4297 to 10208.
+- **0.7.5, 26 December:** games streamed from Xbox get the same upscaling, effects and frame generation.
+- **0.7.8, 28 December:** Mac games do, too.
+- **0.8.0, 28 December:** a third Wine, for Easy Anti-Cheat. Rocket League was played online with it.
+
 ## Limits
 
-- winedirect.drv is tied to Wine's insides. It is built for one exact version of Wine and checked by checksum. Another Wine needs its own build.
+- winedirect.drv is tied to Wine's insides, so each Wine needs its own build. There are three now: for ARM Wine, for x86-64 Wine, and for the x86-64 Linux Wine of games with Easy Anti-Cheat.
 - It needs Android 11 or newer, a 64-bit ARM phone, and a graphics driver that can share Android's display buffers.
 - It is young. If something on the screen looks wrong, the [logs](../README.md#logs) say what each of the four pieces did.
+- With the PanVK drivers for Mali, buffers are plain and not compressed, so there the graphics chip has more to do.
 
 ## Licence
 

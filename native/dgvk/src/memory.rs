@@ -46,11 +46,18 @@ fn whole_pages(size: usize) -> usize { size.next_multiple_of(page()) }
 #[repr(C)]
 struct BufferDesc { width: u32, height: u32, layers: u32, format: u32, usage: u64, stride: u32, rfu0: u32, rfu1: u64 }
 
+#[cfg(target_os = "android")]
 #[link(name = "nativewindow")]
 extern "C" {
     fn AHardwareBuffer_allocate(desc: *const BufferDesc, out: *mut *mut c_void) -> i32;
     fn AHardwareBuffer_release(buffer: *mut c_void);
 }
+
+// Never used there: a driver for Linux hands out the files of its own memory.
+#[cfg(not(target_os = "android"))]
+unsafe fn AHardwareBuffer_allocate(_: *const BufferDesc, _: *mut *mut c_void) -> i32 { -1 }
+#[cfg(not(target_os = "android"))]
+unsafe fn AHardwareBuffer_release(_: *mut c_void) {}
 
 const BLOB: u32 = 0x21;
 /// Read and written by the processor often, used by the graphics chip as plain data.

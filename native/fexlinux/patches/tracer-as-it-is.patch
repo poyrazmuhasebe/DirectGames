@@ -1,0 +1,17 @@
+TracerPid is what the kernel says. DroidDeck shows 0 for a tracer that is not the program's own, for its container run by proot (a tracer itself); there is none here, and an attached debugger is not to be hidden.
+
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -843,12 +843,6 @@
+     const size_t LineLen = Eol ? static_cast<size_t>(Eol - Cursor) + 1 : strlen(Cursor);
+     if (strncmp(Cursor, "Seccomp:", 8) == 0) {
+       Out += fextl::fmt::format("Seccomp:\t{}\n", SeccompMode);
+-    } else if (strncmp(Cursor, "TracerPid:", 10) == 0) {
+-      if (FEX::HLE::PtraceEmu::IsAttached()) {
+-        Out.append(Cursor, LineLen);
+-      } else {
+-        Out += "TracerPid:\t0\n";
+-      }
+     } else {
+       Out.append(Cursor, LineLen);
+       if (!Eol) {

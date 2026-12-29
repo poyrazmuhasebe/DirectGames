@@ -5,6 +5,8 @@
 mod api;
 mod card;
 mod convert;
+#[cfg(not(target_os = "android"))]
+mod exports;
 mod instance;
 mod memory;
 mod shaders;

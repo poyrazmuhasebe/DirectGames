@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: en-US
+early_access: false
+tone_instructions: >-
+  Report only what can go wrong: data loss, security, crashes, wrong results, needless cost in memory, CPU or
+  storage. Name the failing case and the smallest fix. Short. No style, naming or comment remarks, no praise.
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  sequence_diagrams: false
+  review_status: true
+  auto_review: { enabled: true, auto_incremental_review: true, drafts: false, base_branches: [main] }
+  finishing_touches: { docstrings: { enabled: false }, unit_tests: { enabled: false } }
+  pre_merge_checks:
+    docstrings: { mode: 'off' }
+    title: { mode: 'off' }
+    description: { mode: 'off' }
+    custom_checks:
+      - name: Nothing of the user is lost
+        mode: warning
+        instructions: >-
+          Look at every deletion, move and overwriting of files. Wine's folders hold links to the phone's whole
+          storage, so Kotlin's deleteRecursively, File.walk with delete and similar may never be used on them: only
+          core/Wipe deletes folders there. Fail when a path can follow a link, when a user's file is replaced before
+          the new one is whole, or when saves can be lost.
+      - name: Private data stays private
+        mode: warning
+        instructions: >-
+          Fail when sign-ins, tokens, cookies, account names, e-mail or network addresses, file paths with names or
+          computer IDs can reach a log, a file outside the app, another app or a server they are not meant for, when a
+          new server is talked to without being named in the description, or when a program or library is fetched or
+          loaded without a checksum.
+      - name: Games see one computer
+        mode: warning
+        instructions: >-
+          Copy protections count computers. Fail when a change to Wine, the network, the Windows folder or the start of
+          a game can alter what games read as the computer's identity from one start to the next.
+  path_filters: ['!app/src/main/text/words/**', '!app/src/main/text/engines/**', '!**/Cargo.lock', '!docs/screenshots/**', '!native/bannerlator/**']
+  path_instructions:
+    - path: 'app/src/main/java/com/directgames/ui/**'
+      instructions: >-
+        Texts are short and plain; each new one must be in all files of app/src/main/text/words. Every page must work
+        by touch and by controller, upright and sideways. No disk or network work on the main thread.
+    - path: '.github/workflows/**'
+      instructions: >-
+        Code of a pull request must never run where a secret or a token that can write is in reach. No
+        pull_request_target with a checkout of the pull request. Values from outside only through env, never inside run.
+    - path: 'wine/**'
+      instructions: 'C for Wine on ARM64 and x86-64 Android. Look for memory errors, locks, and changes to what 32-bit programs get.'
+    - path: 'native/**'
+      instructions: 'Runs on phones with Android 11 and newer and strict SELinux. Look for undefined behaviour, blocked render threads, leaks of descriptors, and panics across JNI.'
+chat: { auto_reply: true }

@@ -125,7 +125,7 @@ object WindowsFolder {
                     }
                 }
             }
-            for (name in pads) File(Paths.files, "pads/${if (wine.kind == Kind.X86 && folder == "system32") "x86_64" else folder}/$name").takeIf { it.isFile }?.let { link(File(d, name), it) }
+            for (name in pads) File(Paths.files, "pads/${if (wine.kind.pc && folder == "system32") "x86_64" else folder}/$name").takeIf { it.isFile }?.let { link(File(d, name), it) }
             // It passes keyboard and mouse on to Wine's own DirectInput, under these names.
             for (name in listOf("dinput", "dinput8")) File(wine.dir, "lib/wine/$builtin/$name.dll").takeIf { it.isFile }?.let { own ->
                 // One copy for all games. It has to be a file of its own: Wine takes two names of one file for one library.

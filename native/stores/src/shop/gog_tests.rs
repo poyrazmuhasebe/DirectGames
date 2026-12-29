@@ -181,7 +181,8 @@ fn a_whole_installation_then_an_update_and_a_repair() {
     let o = g.offer(&one(), Some("de-AT")).unwrap();
     assert_eq!((o.version.as_str(), o.bytes, o.download), ("101", 62_011, 31_008));
     assert_eq!(o.languages.iter().map(|l| (l.id.as_str(), l.name.as_str(), l.on)).collect::<Vec<_>>(), [("en-US", "English", false), ("de-DE", "Deutsch", true)]);
-    assert_eq!(o.extras, [Part { id: "2".into(), name: "Extra".into(), bytes: 3014, on: true }]);
+    assert_eq!(o.extras, [Part { id: "2".into(), name: "Extra".into(), bytes: 3014, download: o.extras[0].download, on: true }]);
+    assert!((1..3014).contains(&o.extras[0].download), "{}", o.extras[0].download);
 
     let d = folder("gog");
     let (t, mut wish) = (Quiet::default(), Wish { folder: d.clone(), language: Some("de-DE".into()), extras: vec!["2".into()] });

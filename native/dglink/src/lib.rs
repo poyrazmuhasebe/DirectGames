@@ -58,6 +58,11 @@ pub mod kind {
     /// What an HDR game says about its picture: red x y, green x y, blue x y, white x y (in 1/50000),
     /// brightest nits, darkest 1/10000 nits, brightest point, brightest average
     pub const HDR: u32 = 46;
+    /// From a game in a Linux without Android's libraries, for each buffer of a swapchain instead of BUFFER:
+    /// buffer number, Android's format. The app makes it and answers with MADE.
+    pub const MAKE: u32 = 47;
+    /// buffer number, row length in bytes, 1 = compressed; + the file behind it
+    pub const MADE: u32 = 48;
     /// shaders being built now, shaders finished so far
     pub const SHADERS: u32 = 50;
 }

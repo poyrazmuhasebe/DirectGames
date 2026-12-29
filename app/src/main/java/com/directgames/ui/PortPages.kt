@@ -37,11 +37,14 @@ import com.directgames.core.Library
 import com.directgames.core.Words
 import com.directgames.ports.*
 import com.directgames.stores.CloudSaves
+import com.directgames.stores.Downloads
 import com.directgames.stores.Offer
 import com.directgames.stores.Owned
 import com.directgames.stores.Shelf
 import com.directgames.stores.StoreId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -130,7 +133,7 @@ internal fun RecompsPage(view: PortView, search: String, onClear: () -> Unit, on
 }
 
 @Composable
-private fun PortChip(name: String?, picture: Int?, on: Boolean, more: String? = null, said: String? = null, onClick: () -> Unit) = Row(
+internal fun PortChip(name: String?, picture: Int?, on: Boolean, more: String? = null, said: String? = null, onClick: () -> Unit) = Row(
     Modifier.choice(RoundedCornerShape(50), onClick = onClick).background(if (on) Cyan else Color(0xA8101A2C)).height(38.dp).widthIn(min = 38.dp).padding(horizontal = if (name == null) 10.dp else 13.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
 ) {
@@ -317,12 +320,18 @@ private class Fill(val port: PortCatalog.Port, val need: PortCatalog.DataNeed?) 
     var branches by mutableStateOf<List<Ports.Branch>>(emptyList())
     var offer by mutableStateOf<Offer?>(null)
     var problem by mutableStateOf<String?>(null)
-    var bytes by mutableLongStateOf(0)
+    /** What the files are in a folder, in the app's own one, and about as an archive; null until it is known. */
+    private var folder by mutableStateOf<Long?>(null)
+    private var inApp by mutableStateOf<Long?>(null)
+    private var zipped by mutableStateOf<Long?>(null)
+    fun bytes(t: To): Long? = if (from is From.Shop) offer?.disk() else when (t) { To.ZIP -> zipped; To.APP -> inApp; else -> folder }
     /** Files the instructions name that this copy has; [only]: nothing but them. */
     var named by mutableStateOf<List<String>>(emptyList())
     var only by mutableStateOf(false)
     /** The part of the source that belongs into the app's own folder. */
     private var inner by mutableStateOf<File?>(null)
+    /** [from] is looked through, [named] and [inner] are its own. */
+    private var seen by mutableStateOf<From?>(null)
     /** With a part of it gone the Windows version would be neither here nor there. */
     val moves get() = from is From.Here && (to != To.APP || inner == null || inner == dir)
     private val staging = PortData.staging(port, PortData.storageRoot())
@@ -332,7 +341,9 @@ private class Fill(val port: PortCatalog.Port, val need: PortCatalog.DataNeed?) 
     val says get() = if (shape == PortData.Shape.ZIP) staging.path + ".zip" else target?.path
     private val dir get() = when (val f = from) { is From.Here -> f.copy.folder; is From.Folder -> f.dir; else -> null }
     val ready get() = target != null && (dir != null || from is From.Shop && offer != null)
-    val word: String get() = Words.of(if (from is From.Shop) "Download" else if (move && moves) "Move files" else "Copy files") + (bytes.takeIf { it > 0 }?.let { " · " + Words.of(size(it)) } ?: "")
+    val word: String get() = Words.of(if (from is From.Shop) "Download" else if (move && moves) "Move files" else "Copy files") + ((if (from is From.Shop) offer?.net()?.let { Words.of(size(it)) } else null) ?: said(to)).let { if (it != null) " · $it" else "" }
+    /** The size at [t], an archive's with "about". */
+    fun said(t: To): String? = bytes(t)?.takeIf { it > 0 }?.let { b -> Words.of(size(b)).let { if (t == To.ZIP && from !is From.Shop) Words.of("about {}", it) else it } }
     /** The app asks the user where the files at [at] are. */
     fun asks(at: String) = need == null || need.delivery == PortCatalog.Delivery.IN_APP_PICKER || at.startsWith(staging.parent.orEmpty())
 
@@ -347,20 +358,47 @@ private class Fill(val port: PortCatalog.Port, val need: PortCatalog.DataNeed?) 
     @Composable
     fun Watch() {
         LaunchedEffect(from) {
-            offer = null; problem = null; bytes = 0; named = emptyList(); only = false; inner = null
+            offer = null; problem = null; seen = null; named = emptyList(); only = false; inner = null
             if (from !is From.Here) move = false
             when (val f = from) {
                 is From.Shop -> { if (to == To.ZIP) to = To.NEW; withContext(Dispatchers.IO) { runCatching { Ports.branches(f.owned, os) } }.onSuccess { b -> branches = b; branch = Ports.branchFor(need?.text.orEmpty() + "\n" + port.description, b) ?: "public" }.onFailure { problem = it.message ?: "No connection" } }
                 null -> {}
-                else -> dir?.let { d -> withContext(Dispatchers.IO) { inner = own?.let { PortData.part(d, it) }; val n = if (need?.fileName == null && need?.path == null) PortData.present(d, need?.names.orEmpty()) else emptyList(); val b = runCatching { Details.bytes(d) }.getOrDefault(0); n to b }.let { (n, b) -> named = n; bytes = b } }
+                else -> dir?.let { d -> withContext(Dispatchers.IO) { inner = own?.let { PortData.part(d, it) }; if (need?.fileName == null && need?.path == null) PortData.present(d, need?.names.orEmpty()) else emptyList() }.let { n -> named = n; seen = f } }
+            }
+        }
+        LaunchedEffect(seen, only) {
+            folder = null; inApp = null; zipped = null
+            val d = dir?.takeIf { seen == from } ?: return@LaunchedEffect
+            val names = if (only) named else emptyList()
+            withContext(Dispatchers.IO) {
+                fun files(at: File) = runCatching { PortData.files(PortData.plan(port, need, at, staging, PortData.Shape.FOLDER, names)) { isActive } }.getOrNull()
+                val all = files(d)
+                val sum = all?.sumOf { it.size }
+                val own = inner?.takeIf { it != d }?.let { i -> files(i)?.sumOf { it.size } } ?: sum
+                ensureActive()
+                folder = sum; inApp = own
+                if (zips && all != null) runCatching { PortData.zipped(all) { isActive } }.getOrNull()?.let { ensureActive(); zipped = it }
             }
         }
         LaunchedEffect(from, branch) {
             val f = from as? From.Shop ?: return@LaunchedEffect
             val b = branch ?: return@LaunchedEffect
             offer = null; problem = null
-            withContext(Dispatchers.IO) { runCatching { Ports.offer(f.owned, os, b) } }.onSuccess { offer = it; bytes = it.bytes + it.extras.filter { e -> e.on }.sumOf { e -> e.bytes } }.onFailure { problem = it.message ?: "No connection" }
+            withContext(Dispatchers.IO) { runCatching { Ports.offer(f.owned, os, b) } }.onSuccess { offer = it }.onFailure { problem = it.message ?: "No connection" }
         }
+    }
+
+    /** The sizes at the place that is chosen, and what is left there. */
+    @Composable
+    fun Rooms() {
+        val b = bytes(to) ?: return
+        val at = target ?: return
+        val zip = shape == PortData.Shape.ZIP
+        val source = dir.takeIf { move && moves }
+        // What is moved within one storage takes no more there than it does now, and as an archive what it was is free again.
+        val (free, stays) = looked(at, b, Ports.jobs.size, source) { Downloads.free(at) to (source != null && PortData.oneRoom(source, at)) } ?: return
+        if (zip) Room(null, b, free, true, PortData.spare(b, folder ?: b), if (stays) folder ?: 0 else 0)
+        else if (!stays) Room(if (from is From.Shop) offer?.net() else null, b, free)
     }
 }
 
@@ -369,7 +407,8 @@ private fun FillLines(f: Fill, onFrom: () -> Unit, onTo: () -> Unit, done: Boole
     val own = (f.from as? From.Folder)?.let { listOf(it) }.orEmpty()
     Pick("From", (f.sources + own).map { Option(it.name, it as From?) }, f.from, value = f.from?.name ?: "Folder with the game", buttons = listOf("Folder" to { files(onFrom) })) { f.from = it }
     if (f.from is From.Shop && f.branches.size > 1) Pick("Version", f.branches.map { b -> Option(if (b.name == "public") "Newest" else b.name, b.name, b.description.take(28).ifEmpty { null }) }, f.branch) { f.branch = it }
-    Pick("To", f.tos.filter { it != To.ZIP || f.from !is From.Shop }.map { Option(it.title, it) }, f.to, note = f.says) { if (it == To.OTHER) files(onTo) else f.to = it }
+    Pick("To", f.tos.filter { it != To.ZIP || f.from !is From.Shop }.map { Option(it.title, it, f.said(it)) }, f.to, note = f.says) { if (it == To.OTHER) files(onTo) else f.to = it }
+    f.Rooms()
     if (f.from is From.Here || f.from is From.Folder) {
         if (f.named.isNotEmpty()) Pick("What", listOf(Option("The whole game", false), Option("Only the files it names", true)), f.only) { f.only = it }
         if (f.moves) Pick("How", listOf(Option("Copy", false), Option("Move", true)), f.move) { f.move = it }

@@ -7,7 +7,7 @@ import java.io.IOException
  * Microsoft's own versions of Windows parts some games insist on. Wine has its own version of nearly
  * all of them, so they are off until a game needs one, and downloaded only then.
  */
-/** All are Microsoft's but [DOTNET]: Wine Mono, the free .NET Framework of the Wine project, with XNA inside; and [PHYSX], NVIDIA's. [sha256]: the pack's sum, or for what comes from Microsoft's installers the library that is taken out. */
+/** All are Microsoft's but [DOTNET]: Wine Mono, the free .NET Framework of the Wine project, with XNA inside; [PHYSX], NVIDIA's; and [ICU]. [sha256]: the pack's sum, or for what comes from Microsoft's installers the library that is taken out. */
 enum class WindowsPart(val title: String, val id: String, val bytes: Long, val sha256: String) {
     DIRECT3D("DirectX helpers", "direct3d", 31207067L, "149d55436e050bfa3fe8caf650cb97ddb2bc9fa99cd96869bd2bc4977b708fb5"),
     XAUDIO("XAudio and XACT", "xaudio", 2329991L, "2f80fd6242136b543ee2e1c8fb7daa9c0bcd0c318886ca502f84f456c83bbc43"),
@@ -23,7 +23,9 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
     // The version our Wine asks for (dlls/mscoree/metahost.c).
     DOTNET(".NET, XNA", "dotnet", 39590692L, "a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb"),
     // NVIDIA's own installer. Older games bring only the part that looks for the rest.
-    PHYSX("PhysX", "physx", 27152680L, "26d62c5c347c15cb27c3be92bf10706113511b48b28aecc09f61ee58b3b62778");
+    PHYSX("PhysX", "physx", 27152680L, "26d62c5c347c15cb27c3be92bf10706113511b48b28aecc09f61ee58b3b62778"),
+    // The Unicode Consortium's own build of the version Wine's icu.dll, icuuc.dll and icuin.dll lead to; 64-bit, as are the launchers with Qt 6 that need it.
+    ICU("ICU", "icu", 9891265L, "307ccbdbfd6ca2059b9277c5f8fc824989a289220e86e4467e664975ebcdee76");
 
     /** One of Microsoft's own installers: the system folder its files are for, its address and sum. */
     private class Installer(val folder: String, val url: String, val sha256: String)
@@ -44,7 +46,7 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
     val installed get() = File(dir, "ready").isFile
 
     /** Where the finished pack is kept. */
-    private val address get() = if (this == PHYSX) "https://us.download.nvidia.com/Windows/9.21.0713/PhysX_9.21.0713_SystemSoftware.exe" else if (this == DOTNET) "https://github.com/wine-mono/wine-mono/releases/download/$MONO/$MONO-x86.tar.xz" else "$SOURCE/$id.tzst"
+    private val address get() = if (this == PHYSX) "https://us.download.nvidia.com/Windows/9.21.0713/PhysX_9.21.0713_SystemSoftware.exe" else if (this == DOTNET) "https://github.com/wine-mono/wine-mono/releases/download/$MONO/$MONO-x86.tar.xz" else if (this == ICU) "https://github.com/The412Banner/Nightlies/releases/download/directgames-parts/icu-68.2.tzst" else "$SOURCE/$id.tzst"
 
     /** File names in one of the two system folders. */
     fun files(folder: String): List<File> = File(dir, folder).listFiles().orEmpty().filter { it.isFile }
@@ -112,7 +114,8 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
         /**
          * What a game needs, read from its own files: every helper file that the program, or a .dll
          * beside it, names and that neither the game nor [has] brings. Microsoft's DirectX helpers are
-         * taken whenever a game names one, because Wine's own versions draw some games wrongly.
+         * taken whenever a game names one, because Wine's own versions draw some games wrongly; and of
+         * ICU Wine has only the names, which end a program that needs what is behind them.
          */
         fun needed(exe: File, has: (String) -> Boolean): Set<WindowsPart> {
             // Many games start through a small program that opens the real one deeper inside.
@@ -124,7 +127,7 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
             // A game may be no .NET program itself but load a helper that is one (Hades, its error reporter).
             // Only one that another file asks for by name: what merely lies there may never be used.
             val net = ExeInfo.isDotNet(exe) || named.any { (n, i) -> NET in i && n in all }
-            return all.filter { it !in there }.mapNotNull { n -> bringing(n)?.takeIf { it != DOTNET && (it == DIRECT3D || !has(n)) } }.toSet() + setOfNotNull(DOTNET.takeIf { net }, PHYSX.takeIf { asksPhysX(there) })
+            return all.filter { it !in there }.mapNotNull { n -> bringing(n)?.takeIf { it != DOTNET && (it == DIRECT3D || it == ICU || !has(n)) } }.toSet() + setOfNotNull(DOTNET.takeIf { net }, PHYSX.takeIf { asksPhysX(there) })
         }
 
         /** A fixed state of the list, so that the checks above always match. */
@@ -141,6 +144,9 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
             if (found < 3) throw IOException("The installer holds something else")
         }
 
+        /** What Wine says when a program needs ICU and only the names are there. */
+        internal val noIcu = Regex(""""icu(?:uc|in)?\.dll" failed to initialize""")
+
         /** What every .NET library needs first. */
         private const val NET = "mscoree.dll"
 
@@ -156,6 +162,7 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
                 n in setOf("mfc140.dll", "mfc140u.dll") -> VCRUN2022
                 n.startsWith("dpl") || n.startsWith("dpn") -> DIRECTPLAY
                 n.startsWith("physxloader") -> PHYSX
+                n in setOf("icu.dll", "icuuc.dll", "icuin.dll") -> ICU
                 n == NET -> DOTNET
                 n.startsWith("dm") || n == "dswave.dll" -> DIRECTMUSIC
                 else -> null

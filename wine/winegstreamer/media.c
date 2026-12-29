@@ -349,6 +349,7 @@ struct transform
     BYTE                    *sound;      /* converted sound, not handed out yet */
     UINT32                   sound_size, sound_at;
     INT64                    sound_pts;  /* AV_NOPTS_VALUE: unknown */
+    INT64                    packet_pts; /* of the packet in the decoder, until a piece of it is out */
 };
 
 static struct transform *get( wg_transform_t t ) { return (struct transform *)(ULONG_PTR)t; }
@@ -477,7 +478,7 @@ static NTSTATUS wg_transform_create( void *args )
     pthread_mutex_init( &t->lock, NULL );
     t->last = &t->first;
     t->attrs = params->attrs;
-    t->sound_pts = t->last_pts = AV_NOPTS_VALUE;
+    t->sound_pts = t->packet_pts = t->last_pts = AV_NOPTS_VALUE;
     t->video = IsEqualGUID( &in->major, &MFMediaType_Video );
 
     if (t->video && IsEqualGUID( &out->major, &MFMediaType_Video ) && in->format_size >= sizeof(MFVIDEOFORMAT) && out->format_size >= sizeof(MFVIDEOFORMAT))
@@ -585,6 +586,7 @@ static void decode( struct transform *t, AVPacket *packet )
 {
     int ret, used;
 
+    if (packet && packet->pts != AV_NOPTS_VALUE) t->packet_pts = packet->pts;
     if (!t->parser)
     {
         if ((ret = avcodec_send_packet( t->codec, packet )) && ret != AVERROR(EAGAIN) && ret != AVERROR_EOF)
@@ -639,6 +641,7 @@ static AVFrame *next_frame( struct transform *t )
         {
             /* All is out; the decoder is ready for a new start. */
             avcodec_flush_buffers( t->codec );
+            t->sound_pts = t->packet_pts = AV_NOPTS_VALUE;
             t->draining = t->sent_end = false;
             break;
         }
@@ -824,6 +827,8 @@ static bool take_sound( struct transform *t, const uint8_t **in, int count, enum
     if (!t->resample) return false;
     /* What the converter holds back belongs before this piece. */
     if (pts != AV_NOPTS_VALUE) pts -= av_rescale( swr_get_delay( t->resample, 10000000 ), 1, 1 );
+    /* A packet can hold many pieces, and FFmpeg gives only one of them a time: the others follow the piece before. */
+    else if (t->codec) pts = t->sound_pts;
     room = swr_get_out_samples( t->resample, count ) + 32;
     if (!(out = malloc( (size_t)room * width ))) return false;
     got = swr_convert( t->resample, &out, room, in, count );
@@ -850,10 +855,14 @@ static bool next_sound( struct transform *t )
         while ((f = next_frame( t )))
         {
             AVChannelLayout from = {0};
+            INT64 pts = f->best_effort_timestamp;
             bool ok;
+            /* WMA Pro loses a packet's time where no piece from before is waiting, as at the start. A game that waits for a sound's time then waits for ever (Dragon Quest Builders 2). */
+            if (pts == AV_NOPTS_VALUE) pts = t->packet_pts;
+            t->packet_pts = AV_NOPTS_VALUE;
             if (f->ch_layout.order == AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default( &from, f->ch_layout.nb_channels );
             else av_channel_layout_copy( &from, &f->ch_layout );
-            ok = take_sound( t, (const uint8_t **)f->extended_data, f->nb_samples, f->format, f->sample_rate, &from, f->best_effort_timestamp );
+            ok = take_sound( t, (const uint8_t **)f->extended_data, f->nb_samples, f->format, f->sample_rate, &from, pts );
             av_channel_layout_uninit( &from );
             av_frame_free( &f );
             if (ok) return true;
@@ -1012,6 +1021,7 @@ static NTSTATUS wg_transform_flush( void *args )
         t->parser = av_parser_init( id );
     }
     swr_free( &t->resample );
+    t->sound_pts = t->packet_pts = AV_NOPTS_VALUE;
     t->draining = t->sent_end = false;
     pthread_mutex_unlock( &t->lock );
     return STATUS_SUCCESS;

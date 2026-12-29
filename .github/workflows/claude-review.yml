@@ -1,0 +1,84 @@
+# Claude reads a pull request once its tests have passed, or when the owner writes "@claude review".
+# It gets the change as text, may read this repository's main branch and nothing else: no shell, no network, no
+# token of GitHub. A second job, which has no key of Claude, puts its answer under the pull request.
+name: claude-review
+on:
+  workflow_run: { workflows: [app], types: [completed] }
+  issue_comment: { types: [created] }
+permissions: {}
+concurrency:
+  group: claude-review-${{ github.event.issue.number || github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+jobs:
+  read:
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'issue_comment' && github.event.issue.pull_request && github.event.comment.author_association == 'OWNER' && startsWith(github.event.comment.body, '@claude review'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, pull-requests: read }
+    outputs: { pr: '${{ steps.pr.outputs.number }}', sha: '${{ steps.pr.outputs.sha }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, persist-credentials: false }
+      - name: The change as text
+        id: pr
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          GH_REPO: '${{ github.repository }}'
+          ASKED: '${{ github.event.issue.number }}'
+          SHA: '${{ github.event.workflow_run.head_sha }}'
+          FROM: '${{ github.event.workflow_run.head_repository.owner.login }}'
+        run: |
+          n=$ASKED
+          if [ -z "$n" ]; then
+            n=$(gh pr list --state open -L 200 --json number,headRefOid,headRepositoryOwner --jq '[.[] | select(.headRefOid == env.SHA and .headRepositoryOwner.login == env.FROM)][0].number // empty')
+            # By itself only once for each pull request.
+            [ -z "$n" ] || ! gh api --paginate "repos/$GH_REPO/issues/$n/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' | grep -q '^<!-- claude review -->' || n=
+          fi
+          [ -n "$n" ] || exit 0
+          gh pr diff "$n" > "$RUNNER_TEMP/all.diff"
+          python3 -I - "$RUNNER_TEMP/all.diff" "$RUNNER_TEMP/change.txt" <<'P'
+          import re, sys
+          t = open(sys.argv[1], errors='replace').read(); out = []; left = 600_000
+          for p in re.split(r'(?m)^(?=diff --git )', t):
+              name = p.split('\n', 1)[0]
+              # Thirty-three languages of the same few lines: two are enough to see what is new.
+              if '/text/words/' in name and not name.endswith(('/en.json', '/de.json')): out.append(name + '\n(translation, left out)\n'); continue
+              if len(p) > left: out.append(name + f'\n(too large, {len(p)} characters, NOT READ)\n'); continue
+              left -= len(p); out.append(p)
+          open(sys.argv[2], 'w').write(''.join(out))
+          P
+          echo "number=$n" >> "$GITHUB_OUTPUT"; echo "sha=$(gh pr view "$n" --json headRefOid --jq .headRefOid)" >> "$GITHUB_OUTPUT"
+      - name: Claude reads it
+        if: steps.pr.outputs.number
+        env: { CLAUDE_CODE_OAUTH_TOKEN: '${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}' }
+        run: |
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN" || { echo "The secret CLAUDE_CODE_OAUTH_TOKEN is not set"; exit 1; }
+          npm install -g --silent @anthropic-ai/claude-code
+          { cat .github/review/prompt.md; echo; echo BEGIN; cat "$RUNNER_TEMP/change.txt"; echo; echo END; } |
+            claude -p --max-turns 40 --tools "Read,Grep,Glob" --allowedTools "Read(./**)" "Grep" "Glob" --disallowedTools "Read(//proc/**)" "Read(~/.claude/**)" > "$RUNNER_TEMP/answer.md"
+          # Nothing that looks like a key leaves here.
+          python3 -I - "$RUNNER_TEMP/answer.md" <<'P'
+          import os, re, sys
+          t = open(sys.argv[1]).read(); k = os.environ['CLAUDE_CODE_OAUTH_TOKEN']
+          assert k not in t and not re.search(r'sk-ant-[\w-]{8,}|gh[pousr]_\w{20,}', t), 'a key in the answer'
+          assert t.strip(), 'no answer'
+          open(sys.argv[1], 'w').write(t[:60000].replace('@', '@\u200b'))
+          P
+      - uses: actions/upload-artifact@v4
+        if: steps.pr.outputs.number
+        with: { name: answer, path: '${{ runner.temp }}/answer.md', retention-days: 5 }
+  say:
+    needs: read
+    if: needs.read.outputs.pr
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { actions: read, pull-requests: write }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', PR: '${{ needs.read.outputs.pr }}', SHA: '${{ needs.read.outputs.sha }}' }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: answer }
+      - run: |
+          { echo "<!-- claude review -->"; echo "### Review by Claude of \`${SHA:0:8}\`"; echo; cat answer.md; echo; echo "<sub>Made by itself; the owner decides. Once more: \`@claude review\` (owner only).</sub>"; } > note.md
+          gh pr comment "$PR" --body-file note.md

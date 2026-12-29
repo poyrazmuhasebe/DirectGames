@@ -110,6 +110,16 @@ fn hidden(name: &CStr) -> bool {
     NAMES.get_or_init(|| std::env::var("DG_HIDE").unwrap_or_default().split(',').filter(|n| !n.is_empty()).map(String::from).collect()).iter().any(|n| n.as_bytes() == name.to_bytes())
 }
 
+#[cfg(not(target_os = "android"))]
+const DEVICE_NEEDS: [&CStr; 6] = [
+    c"VK_KHR_external_memory_fd",
+    c"VK_EXT_external_memory_dma_buf",
+    c"VK_EXT_image_drm_format_modifier",
+    c"VK_EXT_queue_family_foreign",
+    c"VK_KHR_external_semaphore_fd",
+    c"VK_KHR_external_fence_fd",
+];
+#[cfg(target_os = "android")]
 const DEVICE_NEEDS: [&CStr; 4] = [
     c"VK_ANDROID_external_memory_android_hardware_buffer",
     c"VK_EXT_queue_family_foreign",
@@ -168,6 +178,8 @@ pub unsafe extern "system" fn create_instance(info: *const vk::InstanceCreateInf
         Ok(raw) => {
             *out = raw.handle();
             INSTANCES.lock().unwrap().push(Arc::new(Instance { raw, api: api::of(&app) }));
+            #[cfg(not(target_os = "android"))]
+            crate::exports::fill(*out);
             vk::Result::SUCCESS
         }
         Err(r) => { log!("driver refuses an instance: {r:?}"); r }

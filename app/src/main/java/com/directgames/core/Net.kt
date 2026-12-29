@@ -45,6 +45,16 @@ object Net {
         }
     }.getOrDefault(emptyMap())
 
+    /** Where the phone looks up names now, by the network's own order. */
+    fun servers(context: Context): List<String> = runCatching {
+        val m = context.getSystemService(ConnectivityManager::class.java)
+        m.getLinkProperties(m.activeNetwork ?: return emptyList())?.dnsServers.orEmpty().mapNotNull { it.hostAddress }
+    }.getOrDefault(emptyList())
+
+    /** The same for a program made for Linux (resolv.conf); it reads three at most, so a public one always has a place. */
+    internal fun resolver(servers: List<String>, ipv4: Boolean) =
+        (servers.distinct().take(2) + "1.1.1.1" + "8.8.8.8").distinct().take(3).joinToString("") { "nameserver $it\n" } + "options timeout:2 attempts:2${if (ipv4) " no-aaaa" else ""}\n"
+
     /** Names are looked up as IPv4 only (native/extra/net4.c). */
     fun preload(env: Map<String, String>, libraries: () -> File = { Paths.libraries }): Map<String, String> =
         if (env["DG_IPV4"] == "1") mapOf("LD_PRELOAD" to listOfNotNull(env["LD_PRELOAD"], File(libraries(), "libdgnet4.so").path).joinToString(":")) else emptyMap()

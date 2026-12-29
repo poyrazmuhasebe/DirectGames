@@ -32,6 +32,9 @@ class OnScreen(context: Context, private val send: (PadState) -> Unit, private v
     companion object {
         /** On the bare desktop the buttons would lie over its icons; a game started there needs them like any other. */
         fun fits(desktop: Boolean, drawing: Boolean) = !desktop || drawing
+
+        /** By the user's [choice]; without one, when there is nothing else to play with. */
+        fun wanted(choice: String, controller: Boolean, mouseAndKeys: () -> Boolean) = when (choice) { "on" -> true; "off" -> false; else -> !controller && !mouseAndKeys() }
     }
 
     private val dp = resources.displayMetrics.density
@@ -56,17 +59,7 @@ class OnScreen(context: Context, private val send: (PadState) -> Unit, private v
         if ((s.pushX != 0f || s.pushY != 0f) && !pushing) { pushing = true; post(push) }
     }
 
-    private fun tell(k: Int, on: Boolean) {
-        fun mouse(down: Int, up: Int) = Inputs.pointer(if (on) down else up, 0f, 0f, 0)
-        when (k) {
-            Act.LEFT -> mouse(Screen.LEFT_DOWN, Screen.LEFT_UP)
-            Act.RIGHT -> mouse(Screen.RIGHT_DOWN, Screen.RIGHT_UP)
-            Act.MIDDLE -> mouse(Screen.MIDDLE_DOWN, Screen.MIDDLE_UP)
-            Act.WHEEL_UP, Act.WHEEL_DOWN -> if (on) Inputs.pointer(Screen.WHEEL, 0f, 0f, if (k == Act.WHEEL_UP) 120 else -120)
-            Act.TYPE -> if (on) type()
-            else -> Inputs.key(k and 0xff, (if (k and 0x100 != 0) Screen.KEY_EXTENDED else 0) or if (on) 0 else Screen.KEY_UP)
-        }
-    }
+    private fun tell(k: Int, on: Boolean) { if (k != Act.TYPE) Inputs.press(k, on) else if (on) type() }
 
     /** A stick that moves the pointer goes on doing so while it is held. */
     private var pushing = false

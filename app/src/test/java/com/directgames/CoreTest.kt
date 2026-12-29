@@ -520,6 +520,13 @@ class CoreTest {
         File(stub.parentFile, "Stub/Binaries/Win64").mkdirs()
         File(stub.parentFile, "Stub/Binaries/Win64/Stub-Shipping.exe").writeBytes(program("xapofx1_5.dll"))
         assertEquals(setOf(WindowsPart.XAUDIO), WindowsPart.needed(stub) { false })
+        // A launcher with Qt 6 (Albion Online): Wine has the name, but nothing behind it. A copy of its own is enough.
+        val qt = File(temp.newFolder("launcher"), "Launcher.exe").apply { writeBytes(program("Qt6Core.dll")) }
+        File(qt.parentFile, "Qt6Core.dll").writeBytes(program("icuuc.dll", "KERNEL32.dll"))
+        assertEquals(setOf(WindowsPart.ICU), WindowsPart.needed(qt) { true })
+        File(qt.parentFile, "icuuc.dll").writeBytes(program()); assertEquals(emptySet<WindowsPart>(), WindowsPart.needed(qt) { true })
+        val log = "0190:err:module:loader_init \"icuuc.dll\" failed to initialize, aborting\n"
+        assertEquals("The game needs ICU\nOptions > Windows components > ICU", Runner.why(log, null)); assertFalse(WindowsPart.noIcu.containsMatchIn("failed to initialize"))
     }
 
     @Test fun `community lists give only what can work`() {
@@ -1280,6 +1287,21 @@ class CoreTest {
         for (id in listOf("10de:2187", "10de:13c2", "10de:06c0", "8086:3e91")) assertNotNull(GraphicsCard.of(id))
     }
 
+    // ---- a controller's buttons as keys
+
+    @Test fun `a controller's keys are kept and read again`() {
+        val act = com.directgames.play.Act; val map = com.directgames.play.PadMap
+        assertEquals(24, map.sources.toSet().size)
+        for (m in listOf(map.KEYS, map.ARROWS)) assertEquals(m, map.of(m.toString()))
+        // Older games need fewer keys: pressing the sticks stays the controller's.
+        assertEquals(emptySet<Int>(), map.sources.toSet() - map.KEYS.acts.keys); assertEquals(setOf(act.PAD + 8, act.PAD + 9), map.sources.toSet() - map.ARROWS.acts.keys)
+        val m = map.NONE.with(act.PAD, listOf(0x1d, 0x2e)).with(act.STICK_L, listOf(act.WHEEL_UP))
+        assertEquals("GAMEPAD_BUTTON_A=KEY_CTRL_L+KEY_C;GAMEPAD_LEFT_THUMB_UP=MOUSE_SCROLL_UP", m.toString()); assertEquals(m, map.of(m.toString()))
+        assertEquals(map.NONE, m.with(act.PAD, emptyList()).with(act.STICK_L, listOf(act.STICK_L))); assertEquals("", map.NONE.toString()); assertTrue(map.of("").empty)
+        // From a newer version, or broken.
+        assertEquals(mapOf(act.PAD + 1 to listOf(0x39)), map.of("KEY_A=KEY_B;GAMEPAD_BUTTON_Z9=KEY_A;GAMEPAD_BUTTON_X;GAMEPAD_BUTTON_Y=;;GAMEPAD_BUTTON_B=KEY_NEW+KEY_SPACE+KEY_SPACE").acts)
+    }
+
     // ---- languages
 
     private fun words(name: String) = org.json.JSONObject(File("src/main/text/words/$name.json").readText()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
@@ -1305,7 +1327,12 @@ class CoreTest {
         val steam = com.directgames.stores.StoreId.STEAM
         assertFalse(com.directgames.stores.Ea.on(game("other/a.exe", steam)))
         File(d, "nfs/__installer/Loc").mkdirs(); File(d, "nfs/__installer/InstallerData.xml").writeText("<game/>"); File(d, "nfs/bin").mkdirs()
-        assertTrue(com.directgames.stores.Ea.on(game("nfs/bin/a.exe", steam)) && com.directgames.stores.Ea.on(game("nfs/b.exe", null)))
+        assertTrue(com.directgames.stores.Ea.on(game("nfs/bin/a.exe", steam)))
+        // Added by hand: no sign-in, also after the same program was seen as a Steam game.
+        assertFalse(com.directgames.stores.Ea.on(game("nfs/b.exe", null)) || com.directgames.stores.Ea.on(game("nfs/bin/a.exe", null)))
+        // Unless its user wants it. A game from another store than Steam goes that store's way.
+        assertTrue(com.directgames.stores.Ea.on(game("nfs/b.exe", null).copy(account = true)))
+        assertFalse(com.directgames.stores.Ea.on(game("nfs/c.exe", com.directgames.stores.StoreId.EPIC).copy(account = true)) || com.directgames.stores.Ea.on(game("other/a.exe", null).copy(account = true)))
         assertFalse(com.directgames.stores.Ea.on(game("nfs/c.exe", com.directgames.stores.StoreId.EPIC)))
         // No Steam client in between.
         assertEquals("exe", com.directgames.stores.Ea.plain(game("nfs/b.exe", steam).origin!!).options["start"])
@@ -1380,7 +1407,7 @@ class CoreTest {
     /** What the pages show has to be in the list; a new text without translations is noticed here. */
     @Test fun `every text of the pages is in the list`() {
         val all = words("en").keys
-        val names = setOf("DirectGames", "Mac", "Windows", "Steam", "EA", "Ubisoft", "Xbox", "Android", "HDR", "HUD", "Mali", "FEXCore", "Box64", "SteamLite", "BattlEye", "GTA Online", "Steam Input", "Goldberg", "ColdClient", "Name", "SGSR 1.0", "SGSR HQ", "Lossless.dll (Steam)", "Lossless.dll")
+        val names = setOf("DirectGames", "Mac", "Windows", "Steam", "EA", "Ubisoft", "Xbox", "Android", "HDR", "HUD", "Mali", "FEXCore", "Box64", "SteamLite", "BattlEye", "Easy Anti-Cheat", "GTA Online", "Steam Input", "Goldberg", "ColdClient", "Name", "SGSR 1.0", "SGSR HQ", "Lossless.dll (Steam)", "Lossless.dll")
         val call = Regex("(?:Line|Sheet|PillButton|Text|Pick|PickSome|Fold|Option|TextSheet|FilePicker|Heading)(?:<[^>]*>)?\\(\"((?:[^\"\\\\$]|\\\\.)*)\"")
         val missing = File("src/main/java/com/directgames/ui").listFiles()!!.filter { it.extension == "kt" }.flatMap { f -> call.findAll(f.readText()).map { it.groupValues[1] }.filter { t -> Regex("[A-Za-z]{3}").containsMatchIn(t) && t !in all && t !in names }.map { "${f.name}: $it" } }
         assertEquals(emptyList<String>(), missing)
@@ -1504,6 +1531,9 @@ class CoreTest {
         fun game(name: String, file: String?) = File(d, name).apply { mkdirs(); file?.let { File(this, it).writeText("") } }.let { GameEntry("g", name, File(it, "a.exe").path, origin = com.directgames.stores.Origin(com.directgames.stores.StoreId.STEAM, "1")) }
         val on = { n: String, f: String? -> com.directgames.stores.Ubisoft.on(game(n, f)) }
         assertTrue(on("a", "upc_r2_loader64.dll") && on("b", "uplay_r1_loader.dll") && on("c", "ubiorbitapi_r2_loader64.dll")); assertFalse(on("d", "steam_api64.dll") || on("e", null) || on("f", "uplay_r1.dll"))
+        // Added by hand: no sign-in.
+        assertFalse(com.directgames.stores.Ubisoft.on(game("a", null).copy(origin = null)) || com.directgames.stores.Ubisoft.on(game("g", "upc_r2_loader64.dll").copy(origin = null)))
+        assertTrue(com.directgames.stores.Ubisoft.on(game("a", null).copy(origin = null, account = true))); assertFalse(com.directgames.stores.Ubisoft.on(game("d", null).copy(origin = null, account = true)))
         assertEquals("exe", com.directgames.stores.Ubisoft.plain(game("a", null).origin!!).options["start"])
         assertEquals(listOf("-windowed", "/x"), com.directgames.stores.Ubisoft.own(listOf("-upc_steam_free_package_id", "62710", "-uplay_steam_mode", "-windowed", "-upc_ucs_mode", "/x")))
     }
@@ -1759,5 +1789,24 @@ class CoreTest {
         assertTrue("useinbandfec=1; stereo=1" in offer && "m=video 9 X 100 96 98\r\n" in offer)
         val still = com.directgames.play.Stream.Pad(lx = 0.05f)
         assertTrue(still.news(null) && !still.news(still) && !still.copy(lx = 0.1f).news(still) && still.copy(buttons = 1).news(still) && still.copy(lx = 0.5f).news(still.copy(lx = 0.5f)))
+    }
+
+    @Test fun `a Linux program finds its loader in every copy of the app`() {
+        val slash = "/".repeat(32)
+        for (name in listOf("com.directgames") + File("../pack/variants").readLines().filter { it.isNotBlank() }.map { it.trim().substringAfterLast(' ') }) {
+            val f = File.createTempFile("fex", null)
+            val before = "\u0001ELF /data/data/com.directgames${slash}files/linux/fex/lib/ld.so\u0000x /data/data/com.directgames${slash}files/linux/fex/lib\u0000end"
+            f.writeText(before); EasyAntiCheat.place(f, name)
+            val after = f.readText(); f.delete()
+            assertEquals(before.length, after.length)
+            assertEquals(listOf("/data/data/$name/files/linux/fex/lib/ld.so", "/data/data/$name/files/linux/fex/lib"), Regex("/data/data/[^\u0000]*").findAll(after).map { it.value.replace(Regex("/+"), "/") }.toList())
+            assertTrue(after.endsWith("\u0000end"))
+        }
+    }
+
+    @Test fun `a Linux program is told where names are looked up`() {
+        assertEquals("nameserver 192.168.1.1\nnameserver fe80::1%wlan0\nnameserver 1.1.1.1\noptions timeout:2 attempts:2\n", Net.resolver(listOf("192.168.1.1", "fe80::1%wlan0", "192.168.1.2"), false))
+        assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2 no-aaaa\n", Net.resolver(emptyList(), true))
+        assertEquals("nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions timeout:2 attempts:2\n", Net.resolver(listOf("8.8.8.8", "8.8.8.8"), false))
     }
 }

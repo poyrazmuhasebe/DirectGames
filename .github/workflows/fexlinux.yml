@@ -1,0 +1,38 @@
+# FEX for x86-64 Linux programs, and the little of an x86-64 Linux that Wine needs. See native/fexlinux/README.md.
+name: fexlinux
+on:
+  push: { paths: ['native/fexlinux/droiddeck/**', 'native/fexlinux/patches/**', 'native/fexlinux/room/**', 'native/fexlinux/fixlibc.py', '.github/workflows/fexlinux.yml'], branches: ['feat/**'] }
+  workflow_dispatch:
+concurrency: { group: 'fexlinux-${{ github.ref }}', cancel-in-progress: true }
+jobs:
+  fex:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: own, sparse-checkout: native/fexlinux }
+      - name: Build
+        run: |
+          B=own/native/fexlinux/droiddeck/build-in-arch.sh; grep -c '^bash own/native/fexlinux/droiddeck/patches/apply.sh' $B
+          sed -i '/^bash own.*patches\/apply.sh/a for p in own/native/fexlinux/patches/*.patch; do patch -d fex-src -Np1 < "$p"; done' $B
+          cat > pack.sh <<'P'
+          bash own/native/fexlinux/droiddeck/build-in-arch.sh
+          clang -shared -fPIC -O2 -Wno-nonnull -o out/libdgroom.so own/native/fexlinux/room/room.c
+          mkdir -p out/lib && cp -r out/usr/local/lib/fex-emu out/lib/ && cp -L out/libdgroom.so out/usr/local/lib/libxxhash.so.0 /usr/lib/ld-linux-aarch64.so.1 /usr/lib/libc.so.6 /usr/lib/libm.so.6 /usr/lib/libstdc++.so.6 /usr/lib/libgcc_s.so.1 /usr/lib/libdl.so.2 /usr/lib/libpthread.so.0 out/lib/
+          P
+          docker run --rm -e FEX_VERSION="$(cat own/native/fexlinux/droiddeck/patches/release)" -e FEX_THUNKS=1 -v "$PWD:/work" -w /work menci/archlinuxarm:base-devel bash pack.sh
+          sudo python3 own/native/fexlinux/fixlibc.py out/lib/ld-linux-aarch64.so.1 out/lib/libc.so.6
+          mkdir keep && sudo cp -r out/lib out/usr/local/bin out/usr/local/share keep/ && sudo chown -R "$USER" keep && ls -lR keep | head -60
+          tar -C keep -c . | zstd -12 -T0 -o fexlinux.tzst
+      - uses: actions/upload-artifact@v4
+        with: { name: fexlinux, path: fexlinux.tzst, retention-days: 30, compression-level: 0 }
+  root:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Libraries
+        run: |
+          docker run --name root64 debian:trixie bash -c 'dpkg --add-architecture i386 && apt-get update -q && apt-get install -yq --no-install-recommends ca-certificates python3-minimal libpython3-stdlib libstdc++6 libgcc-s1 libfreetype6 libfontconfig1 libgnutls30t64 libx11-6 libxext6 libxi6 libxrandr2 libxcursor1 libxrender1 libxcomposite1 libvulkan1 libegl1 libgl1 libudev1 libdbus-1-3 libasound2t64 libpulse0 libusb-1.0-0 libsdl2-2.0-0 libunwind8 liblzma5 libzstd1 libgomp1 file strace procps libc6:i386 libstdc++6:i386 libgcc-s1:i386 libfreetype6:i386 libgnutls30t64:i386 libunwind8:i386 libx11-6:i386 libxext6:i386 libvulkan1:i386 && rm -rf /var/lib/apt /var/cache/apt /usr/share/doc /usr/share/man /usr/share/locale /usr/lib/x86_64-linux-gnu/dri /usr/lib/x86_64-linux-gnu/libLLVM* /usr/lib/x86_64-linux-gnu/libgallium* /usr/lib/i386-linux-gnu/libLLVM* /usr/lib/i386-linux-gnu/libgallium*'
+          docker export root64 | tar --delete -f - .dockerenv proc sys tmp home mnt media srv opt boot | zstd -12 -T0 -o x64root.tzst; ls -l x64root.tzst; zstd -dc x64root.tzst | tar tf - | grep -E '^(\.dockerenv|proc|sys)' && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        with: { name: x64root, path: x64root.tzst, retention-days: 30, compression-level: 0 }

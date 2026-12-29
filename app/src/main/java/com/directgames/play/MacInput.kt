@@ -95,8 +95,9 @@ class MacPad(private val input: Inputs.Taker, private val later: (Runnable, Long
 
     /** The game has looked at a controller, or the user wants it so. */
     @Volatile var plain = true
-        set(v) { if (field != v) { field = v; if (v) letGo() else MachlatorJni.nativeSetGamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f) } }
+        set(v) { if (field != v) { field = v; told = null; if (v) letGo() else MachlatorJni.nativeSetGamepadState(0, 0f, 0f, 0f, 0f, 0f, 0f) } }
 
+    @Volatile private var told: List<Number>? = null
     private val held = HashSet<Int>()
     private var x = 0f
     private var y = 0f
@@ -107,7 +108,12 @@ class MacPad(private val input: Inputs.Taker, private val later: (Runnable, Long
 
     override fun tell(n: Int, buttons: Int, lx: Float, ly: Float, rx: Float, ry: Float, l2: Float, r2: Float, directions: Int) {
         // With several controllers the last one that is used plays.
-        if (plain) { MachlatorJni.nativeSetGamepadState(buttons(buttons, directions), lx, -ly, rx, -ry, l2, r2); return }
+        if (plain) {
+            // A finger that rests on a button says the same again and again; the game is told once.
+            val now = listOf(buttons(buttons, directions), lx, -ly, rx, -ry, l2, r2)
+            if (now != told) { told = now; MachlatorJni.nativeSetGamepadState(now[0] as Int, lx, -ly, rx, -ry, l2, r2) }
+            return
+        }
         val want = HashSet<Int>()
         for ((b, k) in AS_KEYS) if (buttons and (1 shl b) != 0) want += k
         if (ly < -0.4f) want += 0x11; if (ly > 0.4f) want += 0x1f; if (lx < -0.4f) want += 0x1e; if (lx > 0.4f) want += 0x20

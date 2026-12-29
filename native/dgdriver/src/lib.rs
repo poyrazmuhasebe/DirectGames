@@ -1,8 +1,22 @@
 //! Opens a Vulkan driver in a plain Android process, without a Vulkan loader in between.
 
+#[cfg(target_os = "android")]
+pub mod buffers;
+
 use ash::vk;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};
+
+/// Android's number for a Vulkan format, or None when the display cannot take it.
+pub fn buffer_format(f: vk::Format) -> Option<u32> {
+    Some(match f {
+        vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => 1,
+        vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB => 5,
+        vk::Format::R16G16B16A16_SFLOAT => 0x16,
+        vk::Format::A2B10G10R10_UNORM_PACK32 => 0x2b,
+        _ => return None,
+    })
+}
 
 pub enum Source {
     /// The phone's own driver.
@@ -119,6 +133,20 @@ fn open_module(path: &Path) -> Result<Driver, OpenError> {
     let handle = if handle.is_null() { load(path)? } else { handle };
     let module = symbol(handle, c"HMI") as *const HwModule;
     if module.is_null() {
+        // A driver for Linux, as Vulkan loaders open it.
+        #[cfg(not(target_os = "android"))]
+        {
+            let f = symbol(handle, c"vk_icdGetInstanceProcAddr");
+            let agree = symbol(handle, c"vk_icdNegotiateLoaderICDInterfaceVersion");
+            if !f.is_null() && !agree.is_null() {
+                let mut version = 5u32;
+                // SAFETY: both have these signatures by the loader's specification.
+                unsafe {
+                    std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut u32) -> c_int>(agree)(&mut version);
+                    return Ok(Driver { gipa: std::mem::transmute::<*mut c_void, vk::PFN_vkGetInstanceProcAddr>(f), how: format!("Linux driver {} opened directly", path.display()) });
+                }
+            }
+        }
         return Err(OpenError::NotADriver("no Android driver module inside".into()));
     }
     // SAFETY: HMI is a static hw_module_t; the tag is checked before anything else is used.

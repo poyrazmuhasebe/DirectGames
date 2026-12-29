@@ -68,6 +68,8 @@ data class GameEntry(
     val coresSeen: Boolean? = null,
     /** BattlEye the official way (core/BattlEye.kt); null = as usual for this game. */
     val battleye: Boolean? = null,
+    /** Added by hand, but it is to be signed in at Ubisoft or EA; see [com.directgames.stores.Ubisoft] and [com.directgames.stores.Ea]. */
+    val account: Boolean = false,
     /** Made for a Mac: [exe] is the program inside its .app (core/Mac.kt). */
     val mac: Boolean = false,
 ) {
@@ -114,7 +116,7 @@ object Library {
         (0 until a.length()).map { read(a.getJSONObject(it)) }
     }.getOrDefault(emptyList()).sortedWith(compareByDescending<GameEntry> { it.lastPlayed }.thenBy { it.name.lowercase() })
 
-    private fun read(o: JSONObject): GameEntry {
+    fun read(o: JSONObject): GameEntry {
         val parts = o.optJSONObject("parts") ?: JSONObject()
         val exe = File(o.getString("exe"))
         // Versions before 0.4 could read a name wrongly.
@@ -140,6 +142,7 @@ object Library {
             directX = o.optJSONObject("directX")?.let { p -> DirectX.entries.mapNotNull { d -> p.optString(d.name).ifEmpty { null }?.let { d to it } }.toMap() } ?: emptyMap(),
             cores = o.optString("cores").ifEmpty { null }, coresSeen = if (o.has("coresSeen")) o.getBoolean("coresSeen") else null,
             battleye = if (o.has("battleye")) o.getBoolean("battleye") else null,
+            account = o.optBoolean("account"),
             mali = o.optJSONObject("mali")?.let { p -> Mali.entries.filter { p.has(it.name) }.associateWith { p.optString(it.name) } } ?: emptyMap(),
             mac = o.optBoolean("mac"),
             card = listOfNotNull(o.takeIf { it.has("card") }?.optString("card"), o.optJSONObject("mali")?.takeIf { it.has("CARD") }?.optString("CARD")).firstOrNull(),
@@ -148,7 +151,14 @@ object Library {
 
     private fun save(games: List<GameEntry>) {
         val a = JSONArray()
-        for (g in games) a.put(
+        for (g in games) a.put(toJson(g))
+        // Written beside the old file first, so a full disk cannot empty the library.
+        val next = File(Paths.library.path + ".new")
+        next.writeText(a.toString())
+        next.renameTo(Paths.library)
+    }
+
+    fun toJson(g: GameEntry): JSONObject =
             JSONObject().put("id", g.id).put("name", g.name).put("exe", g.exe).put("arguments", g.arguments).put("played", g.lastPlayed)
                 .apply { if (g.variables.isNotEmpty()) put("variables", g.variables); g.size?.let { put("size", it) }; g.limit?.let { put("limit", it) }; g.sync?.let { put("sync", it) }; g.saveFolder?.let { put("saveFolder", it) } }
                 .apply { g.windowsParts?.let { put("windowsParts", JSONArray(it.map { p -> p.id })) } }
@@ -156,15 +166,9 @@ object Library {
                 .apply { if (g.vsync != 0) put("vsync", g.vsync); if (g.shape != 0) put("shape", g.shape); if (g.graph) put("graph", true); g.layout?.let { put("layout", it) }; g.hudPlace?.let { (x, y) -> put("hudX", x.toDouble()); put("hudY", y.toDouble()) } }
                 .apply { if (g.look != Look()) put("look", g.look.toJson()); g.lookDriver?.let { put("lookDriver", it) }; if (g.hz != 0) put("hz", g.hz); g.plainLimit?.let { put("plainLimit", it) }; g.app?.let { put("app", it) }; g.origin?.let { put("origin", it.toJson()) } }
                 .apply { if (g.presets.isNotEmpty()) put("presets", JSONObject().apply { g.presets.forEach { (e, id) -> put(e.name, id) } }); g.boxed?.let { put("boxed", it) }; if (g.controls.isNotEmpty()) put("controls", JSONObject(g.controls)); if (g.directX.isNotEmpty()) put("directX", JSONObject().apply { g.directX.forEach { (d, v) -> put(d.name, v) } }); if (g.mali.isNotEmpty()) put("mali", JSONObject().apply { g.mali.forEach { (m, v) -> put(m.name, v) } }) }
-                .apply { g.cores?.let { put("cores", it) }; g.coresSeen?.let { put("coresSeen", it) }; g.card?.let { put("card", it) }; g.battleye?.let { put("battleye", it) }; if (g.mac) put("mac", true) }
+                .apply { g.cores?.let { put("cores", it) }; g.coresSeen?.let { put("coresSeen", it) }; g.card?.let { put("card", it) }; g.battleye?.let { put("battleye", it) }; if (g.mac) put("mac", true); if (g.account) put("account", true) }
                 .put("artDate", g.artDate).put("ownArt", g.ownArt.joinToString(" ") { it.name })
                 .put("parts", JSONObject().apply { g.parts.forEach { (t, n) -> put(t.name, n) } })
-        )
-        // Written beside the old file first, so a full disk cannot empty the library.
-        val next = File(Paths.library.path + ".new")
-        next.writeText(a.toString())
-        next.renameTo(Paths.library)
-    }
 
     @Synchronized fun put(game: GameEntry) = save(load().filter { it.id != game.id } + game)
 

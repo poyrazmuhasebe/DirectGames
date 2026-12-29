@@ -12,9 +12,10 @@ import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** Starts a game and cleans up after it. */
-class Runner private constructor(private val process: Process, private val env: Map<String, String>, private val wine: Part, val record: Logs.Run, /** What tells Wine the desktop, see [start]. */ private val desk: String, /** What the game runs with. */ val facts: List<Pair<String, String>>) {
+class Runner private constructor(private val process: Process, private val env: Map<String, String>, private val wine: Part, val record: Logs.Run, /** What tells Wine the desktop, see [start]. */ private val desk: String, /** What the game runs with. */ val facts: List<Pair<String, String>>, private val game: String) {
     private val log get() = record.wine
-    fun isAlive() = process.isAlive
+    /** Easy Anti-Cheat's starter ends when the game runs, and Wine's desktop with it. */
+    fun isAlive() = process.isAlive || wine.kind == Kind.LINUX && gameRuns()
     /** For another program in the same Windows. */
     fun toJson() = org.json.JSONObject().put("wine", Box64.starter(wine).path).put("env", org.json.JSONObject(env))
 
@@ -87,7 +88,7 @@ class Runner private constructor(private val process: Process, private val env: 
         val prefix = File(env.getValue("WINEPREFIX"))
         WindowsDesktop.bring(prefix, File(Paths.files, "extras/windows"))
         val file = what.firstOrNull { it.startsWith("Z:\\") }?.let { File(it.substring(2).replace('\\', '/')) }
-        val b = ProcessBuilder(Cores.before(plan) + wine.program("wine") + "explorer" + desk + what).directory(file?.parentFile?.takeIf { it.isDirectory } ?: prefix).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+        val b = ProcessBuilder(wine.program("wine", Cores.before(plan)) + "explorer" + desk + what).directory(file?.parentFile?.takeIf { it.isDirectory } ?: prefix).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log))
         b.environment().apply { clear(); putAll(env) }
         b.start()
     }
@@ -135,7 +136,7 @@ class Runner private constructor(private val process: Process, private val env: 
     fun missing(): WindowsPart? {
         val text = runCatching { log.readText() }.getOrDefault("")
         return Regex("import_dll Library (\\S+) \\(which is needed by").findAll(text).firstNotNullOfOrNull { WindowsPart.bringing(it.groupValues[1]) }
-            ?: WindowsPart.DOTNET.takeIf { NO_DOTNET in text }
+            ?: WindowsPart.DOTNET.takeIf { NO_DOTNET in text } ?: WindowsPart.ICU.takeIf { WindowsPart.noIcu in text }
     }
 
     /** What the log says about a start that failed, in plain words. */
@@ -153,8 +154,12 @@ class Runner private constructor(private val process: Process, private val env: 
         repeat(3) { processes(env.getValue("WINEPREFIX")).filter(done::add).ifEmpty { return }.forEach { android.os.Process.sendSignal(it, if (to) SIGSTOP else SIGCONT) } }
     }
 
-    /** Ends the game and everything it started. */
-    fun stop() {
+    private var stopped = false
+
+    /** Ends the game and everything it started. Only once: later it would hit the same game started anew. */
+    @Synchronized fun stop() {
+        if (stopped) return
+        stopped = true
         freeze { false }
         runCatching { server(env, wine, "-k").waitFor(5, TimeUnit.SECONDS) }
         process.destroy()
@@ -163,6 +168,9 @@ class Runner private constructor(private val process: Process, private val env: 
 
     companion object {
         private const val SIGCONT = 18
+
+        /** The newest start; its game may still be ending. */
+        @Volatile private var last: Runner? = null
 
         private fun names(prefix: String) = processes(prefix).map { pid ->
             runCatching { File("/proc/$pid/cmdline").readText().substringBefore('\u0000') }.getOrDefault("").replace('\\', '/').substringAfterLast('/').lowercase()
@@ -207,7 +215,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 put("DG_SOCKET", SOCKET)
                 driver?.let { put("DG_DRIVER", it.path) }
                 put("TU_DEBUG", "noconform,sysmem")
-                if (wine.kind == Kind.X86) putAll(Box64.environment(wine)) else putAll(Presets.usual(Engine.FEX).environment)
+                when (wine.kind) { Kind.X86 -> putAll(Box64.environment(wine)); Kind.LINUX -> {}; Kind.ARM -> putAll(Presets.usual(Engine.FEX).environment) }
                 // OpenGL games: our own OpenGL (wine/opengl), with its work on a second core.
                 put("WINE_USE_EGL", "1")
                 put("mesa_glthread", "true")
@@ -228,6 +236,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 put("DG_NETWORK_ID", Identity.network)
                 put("ANDROID_ROOT", "/system")
                 put("ANDROID_DATA", "/data")
+                if (wine.kind == Kind.LINUX) EasyAntiCheat.environment(this)
             }
         }
 
@@ -250,6 +259,8 @@ class Runner private constructor(private val process: Process, private val env: 
 
         /** Starts [game], or [program] (an installer the user picked) in the game's Windows, or only its [desktop]. */
         fun start(context: Context, game: GameEntry, program: File? = null, extra: Set<WindowsPart> = emptySet(), desktop: Boolean = false, say: (String) -> Unit = {}, ready: (() -> Start)? = null): Runner {
+            // Closed a moment ago and started again: the old one ends first.
+            last?.takeIf { it.game == game.id }?.stop()
             val exe = program ?: File(game.exe)
             if (!exe.isFile && !desktop) throw IOException("The game's file is gone. Is the SD card in?")
             fun part(t: PartType) = Components.chosen(t, game.parts[t])
@@ -264,7 +275,7 @@ class Runner private constructor(private val process: Process, private val env: 
             val prefix = WindowsFolder.prepare(game, wine, fex, box64, dxvk, vkd3d, windowsParts)
             val drives = Drives.of(context, game).also { Drives.link(prefix, it) }
             Identity.give(prefix)
-            if (program != null || desktop && wine.kind == Kind.X86) WindowsFolder.loosen(game)
+            if (program != null || desktop && wine.kind.pc) WindowsFolder.loosen(game)
             // The store of the game has its say as soon as the game's Windows is there.
             val store = ready?.invoke()
             // Without a connection or a sign-in the game starts all the same.
@@ -279,7 +290,7 @@ class Runner private constructor(private val process: Process, private val env: 
             // For the phone's own driver our Vulkan part does it.
             if (driver == null) env["DG_SHADERS"] = caches.path
             val preset = Presets.of(Engine.FEX, game)
-            val pc = wine.kind == Kind.X86
+            val pc = wine.kind.pc
             val own32 = !pc && Presets.boxed(game) && box64 != null
             if (own32) env["HODLL"] = "wowbox64.dll"
             // FEX's settings always: it helps out where Box64EC has nothing for 32-bit programs.
@@ -303,9 +314,10 @@ class Runner private constructor(private val process: Process, private val env: 
             val size = size(game)
             val sync = Sync.of(game)
             env -= Sync.names
-            env += sync.environment
+            if (wine.kind != Kind.LINUX) env += sync.environment
             env += com.directgames.play.Pads.environment()
             env += Net.environment(context)
+            if (wine.kind == Kind.LINUX) EasyAntiCheat.network(context, env)
             val own = windowsParts.flatMap { it.overrides() }
             if (WindowsPart.DOTNET in windowsParts) env["WINEDLLOVERRIDES"] = withDotNet(env.getValue("WINEDLLOVERRIDES"))
             if (own.isNotEmpty()) env["WINEDLLOVERRIDES"] = own.joinToString(",") + "=n,b;" + env["WINEDLLOVERRIDES"]
@@ -325,6 +337,8 @@ class Runner private constructor(private val process: Process, private val env: 
             // A mod loader or wrapper lies beside the game under the name of one of Windows' own files.
             val beside = besideGame((store?.exe ?: exe).parentFile)
             if (beside.isNotEmpty()) env["WINEDLLOVERRIDES"] = beside.joinToString(",") + "=n,b;" + env["WINEDLLOVERRIDES"]
+            // Microsoft's own finds no controller in Wine (Rocket League brings it); Wine's does. What comes later counts.
+            if (microsofts(File((store?.exe ?: exe).parentFile, "xinput1_3.dll"))) env["WINEDLLOVERRIDES"] = env["WINEDLLOVERRIDES"] + ";xinput1_3=b"
 
             // Our Vulkan part offers it, and DXVK then tells games.
             if (Hdr.on(context)) { env["DG_HDR"] = "1"; env["DXVK_HDR"] = "1" }
@@ -346,7 +360,7 @@ class Runner private constructor(private val process: Process, private val env: 
             // The user's say about libraries comes on top of ours instead of in its place.
             val mine = variables(Settings.variables, game.variables) + typed
             env += mine - "WINEDLLOVERRIDES"
-            env += Net.preload(env)
+            if (wine.kind != Kind.LINUX) env += Net.preload(env)
             env["WINEDLLOVERRIDES"] = overrides(env["WINEDLLOVERRIDES"], exe.name, mine["WINEDLLOVERRIDES"])
 
             val record = Logs.begin(
@@ -375,7 +389,7 @@ class Runner private constructor(private val process: Process, private val env: 
             }
             // By this name Wine knows the desktop that has a taskbar and a Start menu.
             val desk = "/desktop=${if (desktop) "shell" else "dg"},$size"
-            val command = Cores.before(plan) + wine.program("wine") + "explorer" + desk + if (desktop) listOf("C:\\windows\\stay.exe") else what
+            val command = wine.program("wine", Cores.before(plan)) + "explorer" + desk + if (desktop) listOf("C:\\windows\\stay.exe") else what
             if (desktop) {
                 val own = drives.firstOrNull { it.letter == 'g' }?.folder
                 val seen = own?.let { exe.path.removePrefix(it.path + "/") }?.takeIf { it != exe.path && exe.isFile }?.let { "G:\\" + it.replace('/', '\\') }
@@ -392,6 +406,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 server(env, wine, "-k").waitFor(10, TimeUnit.SECONDS)
                 server(env, wine, "-w").waitFor(10, TimeUnit.SECONDS)
             }
+            if (wine.kind == Kind.LINUX && !desktop) EasyAntiCheat.sound(env, log)
             guard(env, wine)
             store?.setup?.takeIf { it.isNotEmpty() }?.let { runOnce(File(game.folder, "setup.txt"), it, store.dir, env, wine, log) }
             if (ea) {
@@ -416,7 +431,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 "Windows components" to windowsParts.joinToString { it.title }.ifEmpty { "None" },
             )
             Identity.date(prefix)
-            return Runner(b.start(), env, wine, record, desk, facts).also { it.plan = plan }
+            return Runner(b.start(), env, wine, record, desk, facts, game.id).also { it.plan = plan; last = it }
         }
 
         /** A store's own setup of the game (registry entries and the like): once in each Windows, out of sight. */
@@ -458,8 +473,11 @@ class Runner private constructor(private val process: Process, private val env: 
         /** The files Bannerlator's "Prefer game-folder DLLs" is for, where a game brings them; graphics ones are DXVK's. */
         internal fun besideGame(dir: File?): List<String> {
             val here = dir?.list().orEmpty().map { it.lowercase() }.toSet()
-            return listOf("version", "winmm", "dinput", "dinput8", "dsound", "xinput1_3", "msacm32", "dbghelp", "winhttp").filter { "$it.dll" in here }
+            return listOf("version", "winmm", "dinput", "dinput8", "dsound", "xinput1_3", "msacm32", "dbghelp", "winhttp").filter { "$it.dll" in here && !(it == "xinput1_3" && microsofts(File(dir, "$it.dll"))) }
         }
+
+        /** An original of Microsoft's, not a mod or wrapper under its name: it says so in its description. */
+        internal fun microsofts(f: File): Boolean = f.isFile && f.length() in 1..300_000 && runCatching { "Microsoft Corporation".toList().joinToString("\u0000") in String(f.readBytes(), Charsets.ISO_8859_1) }.getOrDefault(false)
 
         /** [ours] with what is known about the program [exe] and what the user wants; of two for one name Wine takes the later. */
         internal fun without12(ours: String) = ours.replace(",d3d12,d3d12core=n,b", "=n,b;d3d12,d3d12core=")
@@ -475,6 +493,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 return "The game needs ${if (WindowsPart.bringing(dll) == WindowsPart.DOTNET) ".NET" else dll}" + (WindowsPart.bringing(dll)?.let { p -> "\nOptions > Windows components > ${p.title}" } ?: "\nOptions > Run installer")
             }
             if (NO_DOTNET in text) return "The game needs .NET\nOptions > Windows components > ${WindowsPart.DOTNET.title}"
+            if (WindowsPart.noIcu in text) return "The game needs ${WindowsPart.ICU.title}\nOptions > Windows components > ${WindowsPart.ICU.title}"
             // Setting up Windows, which ran before the game with a server of its own, needs no screen.
             if ("app does not answer" in text.substringAfterLast("up and running.")) return "The screen did not answer"
             if ("driver refuses" in text) return "The graphics driver refused to start"

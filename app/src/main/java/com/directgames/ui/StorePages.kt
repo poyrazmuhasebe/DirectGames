@@ -19,6 +19,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -53,6 +54,27 @@ import java.util.concurrent.SynchronousQueue
 val StoreId.picture get() = when (this) { StoreId.STEAM -> R.drawable.store_steam; StoreId.EPIC -> R.drawable.store_epic; StoreId.GOG -> R.drawable.store_gog; StoreId.AMAZON -> R.drawable.store_amazon; StoreId.XBOX -> R.drawable.store_xbox; StoreId.EA -> R.drawable.store_ea; StoreId.UBISOFT -> R.drawable.store_ubisoft; StoreId.ROCKSTAR -> R.drawable.store_rockstar }
 
 fun size(bytes: Long) = when { bytes >= 10L shl 30 -> "${bytes / (1L shl 30)} GB"; bytes >= 1L shl 30 -> "%.1f GB".format(bytes / (1L shl 30).toFloat()); else -> "${maxOf(1, bytes shr 20)} MB" }
+
+/** What [look] finds out about a storage, which can take a moment; null until then, and again when one of the [keys] changes. */
+@Composable
+internal fun <T : Any> looked(vararg keys: Any?, look: () -> T): T? {
+    val found = remember(*keys) { mutableStateOf<T?>(null) }
+    LaunchedEffect(*keys) { found.value = withContext(Dispatchers.IO) { look() } }
+    return found.value
+}
+
+/** What comes over the net, what it takes on the disk, and what is then left of the [free] bytes. [need]: more that has to be free for it; [back]: what is freed at the end. */
+internal fun room(net: Long?, disk: Long, free: Long?, about: Boolean = false, need: Long = disk, back: Long = 0): String = listOfNotNull(
+    net?.let { Words.of("Download: {}", Words.of(size(it))) },
+    Words.of("On disk: {}", Words.of(size(disk)).let { if (about) Words.of("about {}", it) else it }),
+    free?.let { if (it > need) Words.of("{} free afterwards", Words.of(size(it - disk + back))) else Words.of("Not enough space") },
+).joinToString(" · ")
+
+@Composable
+internal fun Room(net: Long?, disk: Long, free: Long?, about: Boolean = false, need: Long = disk, back: Long = 0) = Text(
+    room(net, disk, free, about, need, back), Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+    color = if (free != null && free <= need) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+)
 
 /** The signs on a cover: the store, SD for a game on a card, and at the other end a cloud for one that can be streamed. */
 @Composable
@@ -340,21 +362,25 @@ fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
     var extras by remember { mutableStateOf<Set<String>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
-    val offer by produceState<Offer?>(null, language, again, mac) {
+    val offer by produceState<Pair<Any, Offer>?>(null, language, again, mac) {
         problem = null
-        value = withContext(Dispatchers.IO) { runCatching { Shelf.store(game.store).offer(game, language) }.onFailure { problem = it.message ?: "No connection" }.getOrNull() } ?: value
+        value = withContext(Dispatchers.IO) { runCatching { com.directgames.core.Details.offer(game, language) }.onFailure { problem = it.message ?: "No connection" }.getOrNull() }?.let { (mac to language) to it } ?: value
     }
-    val o = offer
+    val o = offer?.second
+    // While another version or language is asked for, the numbers are still those of the one before.
+    val now = offer?.first == mac to language
     LaunchedEffect(o) { if (language == null && o != null) o.own()?.takeIf { l -> o.languages.none { it.on && it.id == l } }?.let { language = it } }
     val chosen = extras ?: o?.extras?.filter { it.on }?.map { it.id }?.toSet().orEmpty()
-    val bytes = (o?.bytes ?: 0) + (o?.extras?.filter { it.id in chosen }?.sumOf { it.bytes } ?: 0)
+    val bytes = o?.disk(chosen) ?: 0
     val free = remember(place) { Downloads.free(place.dir) }
     val fits = bytes < free
     Sheet(game.title, onClose, part = o != null, bottom = {
-        if (o != null) {
-            Text(Words.of(size(bytes)) + if (fits) "" else Words.of(", not enough space"), Modifier.weight(1f).padding(start = 8.dp).align(Alignment.CenterVertically), color = if (fits) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
-            PillButton("Install", main = true, enabled = fits) { Downloads.add(Downloads.Item(game, Downloads.folder(place.dir, game.title), language ?: o.languages.firstOrNull { it.on }?.id, chosen.toList(), update = false)); onClose() }
-        } else if (problem != null) PillButton("Again", main = true) { again++ }
+        // Also when an offer is there: that of the language or version before.
+        if (problem != null) PillButton("Again", main = true) { again++ }
+        else if (o != null) {
+            Text(if (!now) "" else Words.of(size(bytes)) + if (fits) "" else Words.of(", not enough space"), Modifier.weight(1f).padding(start = 8.dp).align(Alignment.CenterVertically), color = if (fits) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            PillButton("Install", main = true, enabled = fits && now) { Downloads.add(Downloads.Item(game, Downloads.folder(place.dir, game.title), language ?: o.languages.firstOrNull { it.on }?.id, chosen.toList(), update = false)); onClose() }
+        }
     }) {
         when {
             problem != null -> Text(problem!!, Modifier.padding(12.dp), color = Color.White)
@@ -362,6 +388,7 @@ fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
             else -> {
                 if (both) Pick("Version", listOf(Option("Windows", false), Option("Mac", true)), mac) { mac = it; extras = null }
                 Pick("Where", places.map { Option(it.name, it, Words.of("{} free", Words.of(size(Downloads.free(it.dir))))) }, place) { place = it }
+                if (now) Room(o.net(chosen), bytes, free)
                 if (o.languages.size > 1) Pick("Language", o.languages.map { Option(it.name, it.id) }, language ?: o.languages.firstOrNull { it.on }?.id ?: o.languages[0].id) { language = it }
                 if (o.extras.isNotEmpty()) PickSome("Extras", o.extras.map { Option(it.name, it.id, size(it.bytes)) }, chosen) { x -> extras = if (x in chosen) chosen - x else chosen + x }
             }
@@ -528,6 +555,26 @@ fun StoreLines(activity: MainActivity, game: GameEntry, onClose: () -> Unit, set
 private fun OfflineLine(activity: MainActivity, game: GameEntry, on: Boolean, flip: () -> Unit) {
     val ready by produceState<Boolean?>(null, game.id) { value = withContext(Dispatchers.IO) { runCatching { Shelf.store(StoreId.STEAM).ask("offline", Launch.args(game)) == true }.getOrDefault(false) } }
     Line("Start offline", onOff(on && ready != false)) { if (on || ready == true) flip() else if (ready == false) Toast.makeText(activity, Words.of("Start this game online once first. After that it can also start offline"), Toast.LENGTH_LONG).show() }
+}
+
+/** Before the first game with Easy Anti-Cheat: what is fetched for it, and whose risk it is. */
+@Composable
+fun GuardSheet(game: GameEntry, onClose: () -> Unit, onStart: () -> Unit) {
+    val guard = com.directgames.core.EasyAntiCheat
+    val signed = StoreId.STEAM in Shelf.accounts
+    // There is nothing to choose above the buttons, so the controller begins on them.
+    val go = remember { FocusRequester() }
+    Sheet(game.name, onClose, bottom = {
+        PillButton("Cancel", focus = go.takeIf { !signed }) { onClose() }
+        PillButton(if (guard.here) "Start" else "Download", main = true, enabled = signed, focus = go.takeIf { signed }) { guard.agreed(); onStart() }
+    }) {
+        FocusFirst(go, game.id)
+        val color = androidx.compose.ui.graphics.Color.White
+        Text("Easy Anti-Cheat", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = color, fontWeight = FontWeight.Bold)
+        if (!guard.here) Text(Words.of("This game needs a download once: {}", Words.of(size(guard.SIZE))), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = color)
+        Text("Playing online here is at your own risk.", Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = color)
+        if (!signed) Text(Words.of("Sign in to {} first", "Steam"), Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error)
+    }
 }
 
 /** A Steam game asks once how it should start. */

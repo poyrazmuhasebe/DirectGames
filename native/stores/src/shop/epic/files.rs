@@ -8,14 +8,14 @@ use super::library::{dlc, item, text};
 use super::{hold, now, Epic, Item};
 use crate::base64;
 use crate::shop::http::{client, refusal, send};
-use crate::shop::{find, inside, says, Installed, Offer, Owned, Part, Res, Task, Wish, Wrong};
+use crate::shop::{find, inside, says, Installed, Offer, Owned, Part, Res, Shared, Task, Wish, Wrong};
 use crate::store_dl::epic::driver::{self, growing, Fault, Target};
 use crate::store_dl::epic::manifest::{parse_manifest, Manifest};
 use crate::store_dl::epic::plan::{resolve_install_files, total_credit_bytes, unique_chunks_for_files};
 use crate::store_dl::epic::USER_AGENT;
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -78,6 +78,27 @@ fn wanted(m: &Manifest, wish: Option<&str>, extras: &[String]) -> Vec<usize> {
 }
 
 fn size(m: &Manifest, files: &[usize]) -> u64 { files.iter().map(|f| m.files[*f].file_size()).sum() }
+
+/// Bytes on disk and over the net of an installation with these extras.
+#[cfg(test)]
+pub(super) fn loads(b: &Build, extras: &[String]) -> (u64, u64) { let m = &b.list; let f = wanted(m, None, extras); (size(m, &f), total_credit_bytes(m, &unique_chunks_for_files(m, &f))) }
+
+/// What more than one of these extras ("tag:...") brings: files, and pieces of files over the net.
+fn shared(m: &Manifest, wish: Option<&str>, extras: &[String]) -> Vec<Shared> {
+    let base = wanted(m, wish, &[]);
+    let mut files: BTreeMap<usize, Vec<&String>> = BTreeMap::new();
+    let mut chunks: BTreeMap<usize, Vec<&String>> = BTreeMap::new();
+    let (had, loaded): (HashSet<usize>, HashSet<usize>) = (base.iter().copied().collect(), unique_chunks_for_files(m, &base).into_iter().collect());
+    for id in extras {
+        let with = wanted(m, wish, std::slice::from_ref(id));
+        for f in with.iter().filter(|f| !had.contains(f)) { files.entry(*f).or_default().push(id); }
+        for c in unique_chunks_for_files(m, &with).into_iter().filter(|c| !loaded.contains(c)) { chunks.entry(c).or_default().push(id); }
+    }
+    let mut all: BTreeMap<Vec<&String>, (u64, u64)> = BTreeMap::new();
+    for (f, ids) in files { if ids.len() > 1 { all.entry(ids).or_default().0 += size(m, &[f]); } }
+    for (c, ids) in chunks { if ids.len() > 1 { all.entry(ids).or_default().1 += total_credit_bytes(m, &[c]); } }
+    all.into_iter().map(|(ids, (bytes, download))| Shared { ids: ids.into_iter().cloned().collect(), bytes, download }).collect()
+}
 
 impl Epic {
     /// Epic's entry for the newest version; None when there is nothing to load.
@@ -142,7 +163,7 @@ impl Epic {
         Err(wrong)
     }
 
-    fn main_build(&self, game: &Owned) -> Res<Arc<Build>> {
+    pub(super) fn main_build(&self, game: &Owned) -> Res<Arc<Build>> {
         if game.data["needs"] == "ea" { return Err(says("This game is loaded by the EA app, not by Epic")); }
         self.build(&item(game))?.ok_or_else(|| says("Epic has nothing to load for this game"))
     }
@@ -152,11 +173,15 @@ impl Epic {
         let m = &b.list;
         let (files, there, on) = (wanted(m, wish, &[]), tags(m), spoken(m, wish));
         let base = size(m, &files);
+        // What two parts share is loaded once.
+        let net = |m: &Manifest, files: &[usize]| total_credit_bytes(m, &unique_chunks_for_files(m, files));
+        let load = net(m, &files);
         let languages: Vec<Part> = LANGUAGES.iter().filter(|l| l.2.iter().any(|t| there.contains(t)))
-            .map(|l| Part { id: l.0.into(), name: l.1.into(), bytes: m.files.iter().filter(|f| f.install_tags.iter().any(|t| l.2.contains(&t.as_str()))).map(|f| f.file_size()).sum(), on: on == Some(l.0) }).collect();
+            .map(|l| Part { id: l.0.into(), name: l.1.into(), bytes: m.files.iter().filter(|f| f.install_tags.iter().any(|t| l.2.contains(&t.as_str()))).map(|f| f.file_size()).sum(), on: on == Some(l.0), ..Default::default() }).collect();
         let mut others: Vec<&str> = there.iter().copied().filter(|t| !LANGUAGES.iter().any(|l| l.2.contains(t))).collect();
         others.sort_unstable();
-        let mut extras: Vec<Part> = others.into_iter().map(|t| Part { id: format!("tag:{t}"), name: t.replace('_', " "), bytes: size(m, &wanted(m, wish, &[format!("tag:{t}")])).saturating_sub(base), on: false }).filter(|p| p.bytes > 0).collect();
+        let mut extras: Vec<Part> = others.into_iter().map(|t| { let with = wanted(m, wish, &[format!("tag:{t}")]); Part { id: format!("tag:{t}"), name: t.replace('_', " "), bytes: size(m, &with).saturating_sub(base), download: net(m, &with).saturating_sub(load), on: false } }).filter(|p| p.bytes > 0).collect();
+        let shared = shared(m, wish, &extras.iter().map(|p| p.id.clone()).collect::<Vec<_>>());
         // Extras of the shop that are files of their own; the others are open to the game anyway.
         let dlc = dlc(game);
         let builds = Mutex::new(vec![None; dlc.len()]);
@@ -165,9 +190,9 @@ impl Epic {
             s.spawn(move || for n in (part..dlc.len()).step_by(6) { let b = self.build(&dlc[n]).ok().flatten(); hold(builds)[n] = b; });
         });
         for (d, b) in dlc.iter().zip(hold(&builds).iter()) {
-            if let Some(b) = b { extras.push(Part { id: format!("dlc:{}", d.app), name: d.title.clone(), bytes: size(&b.list, &(0..b.list.files.len()).collect::<Vec<_>>()), on: false }); }
+            if let Some(b) = b { let all: Vec<usize> = (0..b.list.files.len()).collect(); extras.push(Part { id: format!("dlc:{}", d.app), name: d.title.clone(), bytes: size(&b.list, &all), download: net(&b.list, &all), on: false }); }
         }
-        Ok(Offer { version: b.version.clone(), bytes: base, download: total_credit_bytes(m, &unique_chunks_for_files(m, &files)), languages, extras })
+        Ok(Offer { version: b.version.clone(), bytes: base, download: load, languages, extras, shared })
     }
 
     pub(super) fn bring(&self, game: &Owned, wish: &Wish, task: &dyn Task) -> Res<Installed> {

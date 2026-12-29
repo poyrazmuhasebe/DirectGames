@@ -95,6 +95,9 @@ object Details {
     // ---- sizes
 
     private val sizes = ConcurrentHashMap<String, Long>()
+    private val nets = ConcurrentHashMap<String, Long>()
+    /** What a game that is not installed brings over the net, where its store tells it apart from its size. */
+    fun net(game: GameEntry): Long? = nets[game.id].takeIf { game.exe.isEmpty() }
     /** The size measured last. */
     fun size(game: GameEntry): Long? = sizes[game.id + game.exe]
 
@@ -103,7 +106,8 @@ object Details {
         val n = if (game.exe.isNotEmpty()) place(game)?.let { bytes(it, go) } else if (game.app == null && owned != null) {
             val first = offer(owned, null)
             val o = first.own()?.takeIf { l -> first.languages.none { it.on && it.id == l } }?.let { offer(owned, it) } ?: first
-            o.bytes + o.extras.filter { it.on }.sumOf { it.bytes }
+            o.net()?.let { nets[game.id] = it } ?: nets.remove(game.id)
+            o.disk()
         } else null
         return n?.takeIf { it > 0 && go() }?.also { sizes[game.id + game.exe] = it }
     }

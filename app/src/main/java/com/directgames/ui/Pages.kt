@@ -26,7 +26,9 @@ import com.directgames.play.GameActivity
 import com.directgames.play.Hud
 import com.directgames.stores.CloudSaves
 import com.directgames.stores.Downloads
+import com.directgames.stores.Ea
 import com.directgames.stores.StoreId
+import com.directgames.stores.Ubisoft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -520,6 +522,10 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
                     Line("Saves") { open = "saves" }
                     Line("Name", game.name) { open = "name" }
                     Line("Start options", game.arguments.ifEmpty { "None" }) { open = "arguments" }
+                    // Only for a game added by hand that has Ubisoft's or EA's part in it.
+                    remember(game.exe, game.origin == null) { if (game.origin != null) null else if (Ea.there(game)) StoreId.EA else if (Ubisoft.there(game)) StoreId.UBISOFT else null }?.let { s ->
+                        Line("${s.title} sign-in", onOff(game.account)) { keep { it.copy(account = !it.account) } }
+                    }
                     Line("Run installer") { open = "installer" }
                     Line("Use recommended") { save { it.copy(size = null, limit = null, hz = 0, vsync = 0, shape = 0, graph = false, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), sync = null, windowsParts = null, presets = emptyMap(), boxed = null, directX = emptyMap(), mali = emptyMap(), layout = null, controls = emptyMap()) } }
                     Line(if (Downloads.ours(game) != null) "Uninstall" else "Remove", warn = true) { open = "remove" }
@@ -665,9 +671,15 @@ fun SavesPage(activity: MainActivity, games: List<GameEntry>, files: (() -> Unit
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val turn by activity.turn
     var seen by remember { mutableIntStateOf(turn) }
-    LaunchedEffect(turn) { if (turn != seen) { if (kinds.isNotEmpty()) tab = Math.floorMod(tab + turn - seen, kinds.size); seen = turn } }
-    val kind = kinds.getOrNull(tab.coerceIn(0, maxOf(0, kinds.size - 1)))
-    Page(kind, top = if (games.isEmpty()) null else ({ TabRow(kinds.map { it?.short ?: "Added" }, kinds.indexOf(kind), keys = 2) { tab = it } })) {
+    // Once there are games of old consoles, or saves of them.
+    val retro by produceState(false, activity.visits.intValue) { value = withContext(Dispatchers.IO) { com.directgames.retro.RetroGames.open(activity); com.directgames.retro.RetroGames.games.isNotEmpty() || com.directgames.retro.RetroSaves.consoles().isNotEmpty() } }
+    LaunchedEffect(turn) { val n = kinds.size + if (retro) 1 else 0; if (turn != seen) { if (n > 0) tab = Math.floorMod(tab + turn - seen, n); seen = turn } }
+    val names = kinds.map { it?.short ?: "Added" } + if (retro) listOf("Retro") else emptyList()
+    val now = tab.coerceIn(0, maxOf(0, names.size - 1))
+    val tabs: @Composable () -> Unit = { TabRow(names, now, keys = 2) { tab = it } }
+    if (retro && now == kinds.size) { RetroSavesGrid(activity, tabs) { files(it) }; return }
+    val kind = kinds.getOrNull(now)
+    Page(kind, top = if (names.isEmpty()) null else tabs) {
         if (games.isEmpty()) Text("No games yet", Modifier.padding(12.dp), color = Color.White)
         version.let { for (g in games.filter { it.origin?.store == kind }) Line(g.name, CloudSaves.state(g)?.takeIf { CloudSaves.on(g) }?.let(::cloud) ?: Saves.list(g).firstOrNull()?.let { day(it.date) } ?: "None", icon = g.origin?.let { o -> { Drawn(o.store.picture, 22) } }) { files { open = g } } }
     }

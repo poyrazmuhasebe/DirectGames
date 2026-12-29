@@ -291,8 +291,10 @@ object Ports {
         val plan = PortData.plan(port, need, source, target, shape, named, record, move)
         val game = if (move && plan.only.isEmpty()) Library.load().firstOrNull { it.exe.startsWith(source.path + "/") } else null
         if (Downloads.items.any { it.folder == source }) throw IOException("The game is being loaded")
-        val size = PortData.files(plan).sumOf { it.size }
-        if (!move && Downloads.free(target) < size) throw IOException("Not enough space")
+        j.says = "Checking files"
+        val room = PortData.needs(plan, PortData.files(plan) { !j.stop }) { !j.stop }
+        if (room > 0 && Downloads.free(target) <= room) throw IOException("Not enough space")
+        j.check(); j.says = null
         if (shape == PortData.Shape.ZIP) begin(plan.zipFile, plan.zipFile.parentFile!!) else begin(target)
         val at = PortData.copy(plan, { j.stop }) { p -> j.at(p.done, p.total) }
         if (shape == PortData.Shape.ZIP) done(key(port, need), at.path)

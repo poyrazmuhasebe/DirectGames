@@ -54,8 +54,9 @@ object Mac {
     /** The outermost .app that [exe] lies in. */
     fun bundle(exe: File): File? = generateSequence(exe.parentFile) { it.parentFile }.filter { app.containsMatchIn(it.name) }.lastOrNull()
 
-    /** The best of the games in [root], at most a few folders deep. */
-    fun find(root: File): List<MacBundle> = MacBundles.scan(root).filter { it.executable != null && !helper(it.name) }
+    /** The best of the games in [root], at most a few folders deep. When [root] is a game itself, or lies in one, it is that one alone. */
+    fun find(root: File): List<MacBundle> = generateSequence(root) { it.parentFile }.lastOrNull(::isApp)?.let { picked -> MacBundles.scan(picked).filter { it.executable != null } }
+        ?: MacBundles.scan(root).filter { it.executable != null && !helper(it.name) }
 
     private val helpers = Regex("crash|report|updat|helper|uninstall|install|launcher|setup", RegexOption.IGNORE_CASE)
     private fun helper(name: String) = helpers.containsMatchIn(name)

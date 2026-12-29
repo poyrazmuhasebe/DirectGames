@@ -6,6 +6,7 @@ use crate::{instance::{self, Device}, log, surface, timing::{self, Times}};
 use ash::vk::{self, Handle};
 use dglink::{kind, Message, RecvError};
 use std::collections::VecDeque;
+#[cfg(target_os = "android")]
 use std::ffi::c_void;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
@@ -17,100 +18,10 @@ pub const USAGE: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
         | vk::ImageUsageFlags::TRANSFER_DST.as_raw() | vk::ImageUsageFlags::STORAGE.as_raw() | vk::ImageUsageFlags::INPUT_ATTACHMENT.as_raw(),
 );
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct BufferDesc { width: u32, height: u32, layers: u32, format: u32, usage: u64, stride: u32, rfu0: u32, rfu1: u64 }
-
-#[link(name = "nativewindow")]
-extern "C" {
-    fn AHardwareBuffer_allocate(desc: *const BufferDesc, out: *mut *mut c_void) -> i32;
-    fn AHardwareBuffer_release(buffer: *mut c_void);
-    fn AHardwareBuffer_sendHandleToUnixSocket(buffer: *const c_void, socket: i32) -> i32;
-}
-
-const GPU_READ: u64 = 1 << 8;
-const GPU_DRAW: u64 = 1 << 9;
-const DISPLAY: u64 = 1 << 11;
-/// Only for saving pictures in tests.
-const CPU_READ: u64 = 3;
-/// Read by the processor now and then: such a buffer is laid out in plain rows.
-const PLAIN: u64 = 2;
 pub use dgdriver::plain;
-
-/// Android's number for a Vulkan format, or None when the display cannot take it.
-fn buffer_format(f: vk::Format) -> Option<u32> {
-    Some(match f {
-        vk::Format::R8G8B8A8_UNORM | vk::Format::R8G8B8A8_SRGB => 1,
-        vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB => 5,
-        vk::Format::R16G16B16A16_SFLOAT => 0x16,
-        vk::Format::A2B10G10R10_UNORM_PACK32 => 0x2b,
-        _ => return None,
-    })
-}
-
-/// What stands in the handle of a Qualcomm phone's buffer: None on other phones, else whether it is
-/// laid out compressed.
-fn qualcomm(buffer: *mut c_void) -> Option<bool> {
-    type Handle = unsafe extern "C" fn(*const c_void) -> *const i32;
-    static F: OnceLock<Option<Handle>> = OnceLock::new();
-    // SAFETY: Android gives this function exactly this signature; a handle is its size, the number of
-    // its files, the number of its values, then both.
-    unsafe {
-        let f = (*F.get_or_init(|| {
-            let p = libc::dlsym(libc::RTLD_DEFAULT, c"AHardwareBuffer_getNativeHandle".as_ptr());
-            (!p.is_null()).then(|| std::mem::transmute(p))
-        }))?;
-        let h = f(buffer);
-        if h.is_null() || *h.add(1) < 0 || *h.add(2) < 3 { return None; }
-        let values = std::slice::from_raw_parts(h.add(3 + *h.add(1) as usize), 3);
-        layout(values)
-    }
-}
-
-fn layout(values: &[i32]) -> Option<bool> {
-    if values[0] as u32 == u32::from_be_bytes(*b"gmsm") { return Some(values[1] as u32 & 0x0800_0000 != 0); }
-    // Since the Snapdragon 8 Elite another part of Android's makes them ("snapalloc").
-    (values[..2] == [0, 1]).then(|| values[2] as u32 & 0x0800_0000 != 0)
-}
-
-/// Compressed, if the phone is one with Qualcomm's buffers (elsewhere the same bit means something
-/// else). Only such a picture can the display turn and enlarge by itself; any other keeps the graphics
-/// chip busy at every refresh, and the game has to wait.
-fn compressed() -> u64 {
-    static BIT: OnceLock<u64> = OnceLock::new();
-    *BIT.get_or_init(|| {
-        let Some(b) = ask(64, 64, 1, 0) else { return 0 };
-        let known = qualcomm(b).is_some();
-        // SAFETY: the buffer was just made and is used nowhere else.
-        unsafe { AHardwareBuffer_release(b) };
-        if known { 1 << 28 } else { 0 }
-    })
-}
-
-fn allocate(width: u32, height: u32, format: u32, plain: bool) -> Option<*mut c_void> {
-    let more = if std::env::var_os("DG_SHOTS").is_some() { CPU_READ } else if plain { PLAIN } else { compressed() };
-    ask(width, height, format, more).or_else(|| if more == 0 { None } else { ask(width, height, format, if plain { PLAIN } else { 0 }) })
-}
-
-/// Qualcomm's phones have no compressed buffers with blue first, which is what most games ask for. But
-/// Turnip keeps red first in all its compressed pictures and only swaps the two when a shader reads or
-/// writes them, so for the display it is a picture with red first.
-fn red_first(d: &Device, width: u32, height: u32, format: u32) -> Option<*mut c_void> {
-    const BLUE_FIRST: u32 = 5;
-    if format != BLUE_FIRST || !d.turnip || d.plain || compressed() == 0 { return None; }
-    let b = allocate(width, height, 1, false)?;
-    if qualcomm(b) == Some(true) { return Some(b); }
-    // SAFETY: the buffer was just made and is used nowhere else.
-    unsafe { AHardwareBuffer_release(b) };
-    None
-}
-
-fn ask(width: u32, height: u32, format: u32, more: u64) -> Option<*mut c_void> {
-    let desc = BufferDesc { width, height, layers: 1, format, usage: GPU_READ | GPU_DRAW | DISPLAY | more, stride: 0, rfu0: 0, rfu1: 0 };
-    let mut b = std::ptr::null_mut();
-    // SAFETY: valid description and place for the result.
-    (unsafe { AHardwareBuffer_allocate(&desc, &mut b) } == 0 && !b.is_null()).then_some(b)
-}
+use dgdriver::buffer_format;
+#[cfg(target_os = "android")]
+use dgdriver::buffers::{self, *};
 
 /// The formats this phone can make display buffers for.
 pub fn formats() -> &'static [vk::Format] {
@@ -119,17 +30,41 @@ pub fn formats() -> &'static [vk::Format] {
         [vk::Format::B8G8R8A8_UNORM, vk::Format::B8G8R8A8_SRGB, vk::Format::R8G8B8A8_UNORM, vk::Format::R8G8B8A8_SRGB,
          vk::Format::A2B10G10R10_UNORM_PACK32, vk::Format::R16G16B16A16_SFLOAT]
             .into_iter()
-            .filter(|&f| match buffer_format(f).and_then(|n| allocate(64, 64, n, false)) {
-                // SAFETY: the buffer was just made and is used nowhere else.
-                Some(b) => { unsafe { AHardwareBuffer_release(b) }; true }
-                None => { log!("no display buffers in {f:?}"); false }
-            })
+            .filter(|&f| cfg!(not(target_os = "android")) || can_show(f))
             .collect()
     })
 }
 
+/// Whether this phone can make display buffers for the format.
+#[cfg(target_os = "android")]
+fn can_show(f: vk::Format) -> bool {
+    match buffer_format(f).and_then(|n| allocate(64, 64, n, false)) {
+        // SAFETY: the buffer was just made and is used nowhere else.
+        Some(b) => { unsafe { AHardwareBuffer_release(b) }; true }
+        None => { log!("no display buffers in {f:?}"); false }
+    }
+}
+
+/// The app finds out what it can show when a buffer is asked for.
+#[cfg(not(target_os = "android"))]
+fn can_show(_: vk::Format) -> bool { true }
+
+/// The display buffer an image lies in.
+#[cfg(target_os = "android")]
+struct Behind(*mut c_void);
+
+#[cfg(target_os = "android")]
+impl Drop for Behind {
+    // SAFETY: made by us, and the image in it is gone.
+    fn drop(&mut self) { unsafe { AHardwareBuffer_release(self.0) } }
+}
+
+/// The app holds it; here is only whether it is laid out compressed.
+#[cfg(not(target_os = "android"))]
+struct Behind(bool);
+
 struct Image {
-    buffer: *mut c_void,
+    behind: Behind,
     image: vk::Image,
     memory: vk::DeviceMemory,
     /// Signalled when the frame in this image is drawn; turned into a fence for the display.
@@ -184,22 +119,17 @@ impl Drop for Swapchain {
                 self.device.raw.destroy_semaphore(i.drawn, None);
                 self.device.raw.destroy_image(i.image, None);
                 self.device.raw.free_memory(i.memory, None);
-                AHardwareBuffer_release(i.buffer);
             }
         }
     }
 }
 
-unsafe fn make_image(d: &Device, info: &vk::SwapchainCreateInfoKHR) -> Result<Image, vk::Result> {
-    let (w, h) = (info.image_extent.width, info.image_extent.height);
-    let number = buffer_format(info.image_format).ok_or(vk::Result::ERROR_FORMAT_NOT_SUPPORTED)?;
-    // A phone that has no plain buffers for this format still gets a picture.
-    let buffer = red_first(d, w, h, number).or_else(|| allocate(w, h, number, d.plain)).or_else(|| allocate(w, h, number, false)).ok_or(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)?;
-    let mut made = Image { buffer, image: vk::Image::null(), memory: vk::DeviceMemory::null(), drawn: vk::Semaphore::null() };
+/// Takes a display buffer into the driver: fills in the picture, and the memory it lies in.
+type Take<'a> = &'a mut dyn FnMut(&Device, vk::ImageCreateInfo, &mut Image) -> Result<(), vk::Result>;
+
+unsafe fn make_image(d: &Device, info: &vk::SwapchainCreateInfoKHR, behind: Behind, take: Take) -> Result<Image, vk::Result> {
+    let mut made = Image { behind, image: vk::Image::null(), memory: vk::DeviceMemory::null(), drawn: vk::Semaphore::null() };
     let result = (|| {
-        let mut p = vk::AndroidHardwareBufferPropertiesANDROID::default();
-        d.buffers.get_android_hardware_buffer_properties(buffer as *const _, &mut p)?;
-        let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID);
         // A game may look at the same image in its plain and its sRGB form.
         let views: &[vk::Format] = match info.image_format {
             vk::Format::B8G8R8A8_UNORM | vk::Format::B8G8R8A8_SRGB => &[vk::Format::B8G8R8A8_UNORM, vk::Format::B8G8R8A8_SRGB],
@@ -208,34 +138,80 @@ unsafe fn make_image(d: &Device, info: &vk::SwapchainCreateInfoKHR) -> Result<Im
         };
         let mut list = vk::ImageFormatListCreateInfo::default().view_formats(views);
         let mut create = vk::ImageCreateInfo::default().image_type(vk::ImageType::TYPE_2D).format(info.image_format)
-            .extent(vk::Extent3D { width: w, height: h, depth: 1 }).mip_levels(1).array_layers(1).samples(vk::SampleCountFlags::TYPE_1)
-            .tiling(vk::ImageTiling::OPTIMAL).usage(info.image_usage).sharing_mode(info.image_sharing_mode);
+            .extent(vk::Extent3D { width: info.image_extent.width, height: info.image_extent.height, depth: 1 }).mip_levels(1).array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1).tiling(vk::ImageTiling::OPTIMAL).usage(info.image_usage).sharing_mode(info.image_sharing_mode);
         create.queue_family_index_count = info.queue_family_index_count;
         create.p_queue_family_indices = info.p_queue_family_indices;
-        create = create.push_next(&mut external);
         if !views.is_empty() && info.flags.contains(vk::SwapchainCreateFlagsKHR::MUTABLE_FORMAT) {
             create = create.flags(vk::ImageCreateFlags::MUTABLE_FORMAT).push_next(&mut list);
         }
-        made.image = d.raw.create_image(&create, None)?;
-        let mut import = vk::ImportAndroidHardwareBufferInfoANDROID::default().buffer(buffer as *mut _);
-        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(made.image);
-        let allocate = vk::MemoryAllocateInfo::default().allocation_size(p.allocation_size).memory_type_index(p.memory_type_bits.trailing_zeros())
-            .push_next(&mut import).push_next(&mut dedicated);
-        made.memory = d.raw.allocate_memory(&allocate, None)?;
+        take(d, create, &mut made)?;
         d.raw.bind_image_memory(made.image, made.memory, 0)?;
         let mut export = vk::ExportSemaphoreCreateInfo::default().handle_types(vk::ExternalSemaphoreHandleTypeFlags::SYNC_FD);
         made.drawn = d.raw.create_semaphore(&vk::SemaphoreCreateInfo::default().push_next(&mut export), None)?;
         Ok(())
     })();
-    match result {
-        Ok(()) => Ok(made),
-        Err(e) => {
-            d.raw.destroy_image(made.image, None);
-            d.raw.free_memory(made.memory, None);
-            AHardwareBuffer_release(buffer);
-            Err(e)
-        }
+    if result.is_err() {
+        d.raw.destroy_image(made.image, None);
+        d.raw.free_memory(made.memory, None);
     }
+    result.map(|_| made)
+}
+
+#[cfg(target_os = "android")]
+unsafe fn screen_buffer(d: &Device, info: &vk::SwapchainCreateInfoKHR, _: i32, _: usize) -> Result<Image, vk::Result> {
+    let (w, h) = (info.image_extent.width, info.image_extent.height);
+    let number = buffer_format(info.image_format).ok_or(vk::Result::ERROR_FORMAT_NOT_SUPPORTED)?;
+    // A phone that has no plain buffers for this format still gets a picture.
+    let buffer = red_first(d.turnip, d.plain, w, h, number).or_else(|| allocate(w, h, number, d.plain)).or_else(|| allocate(w, h, number, false)).ok_or(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY)?;
+    make_image(d, info, Behind(buffer), &mut |d, create, made| {
+        let mut p = vk::AndroidHardwareBufferPropertiesANDROID::default();
+        d.buffers.get_android_hardware_buffer_properties(buffer as *const _, &mut p)?;
+        let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(vk::ExternalMemoryHandleTypeFlags::ANDROID_HARDWARE_BUFFER_ANDROID);
+        made.image = d.raw.create_image(&create.push_next(&mut external), None)?;
+        let mut import = vk::ImportAndroidHardwareBufferInfoANDROID::default().buffer(buffer as *mut _);
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(made.image);
+        let allocate = vk::MemoryAllocateInfo::default().allocation_size(p.allocation_size).memory_type_index(p.memory_type_bits.trailing_zeros())
+            .push_next(&mut import).push_next(&mut dedicated);
+        made.memory = d.raw.allocate_memory(&allocate, None)?;
+        Ok(())
+    })
+}
+
+/// There is no Android here to make display buffers: the app makes them and sends the file behind each.
+#[cfg(not(target_os = "android"))]
+unsafe fn screen_buffer(d: &Device, info: &vk::SwapchainCreateInfoKHR, link: i32, n: usize) -> Result<Image, vk::Result> {
+    const LINEAR: u64 = 0;
+    const COMPRESSED: u64 = 5 << 56 | 1; // DRM_FORMAT_MOD_QCOM_COMPRESSED
+    let number = buffer_format(info.image_format).ok_or(vk::Result::ERROR_FORMAT_NOT_SUPPORTED)?;
+    let lost = |_| vk::Result::ERROR_SURFACE_LOST_KHR;
+    dglink::send(link, &Message::new(kind::MAKE, &[n as i32, number as i32]), None).map_err(lost)?;
+    let (row, packed, file) = loop {
+        match dglink::recv(link, true) {
+            Ok((m, Some(f))) if m.kind == kind::MADE => break (m.v[1] as u64, m.v[2] == 1, f),
+            Ok((m, _)) if m.kind == kind::OPTIONS => { VSYNC.store(m.v[0], Relaxed); GRAPH.store(m.v[1], Relaxed); }
+            Ok((m, _)) => { log!("the app has no buffer for {:?} ({})", info.image_format, m.kind); return Err(vk::Result::ERROR_OUT_OF_DEVICE_MEMORY); }
+            Err(_) => return Err(vk::Result::ERROR_SURFACE_LOST_KHR),
+        }
+    };
+    make_image(d, info, Behind(packed), &mut |d, create, made| {
+        let rows = [vk::SubresourceLayout { offset: 0, row_pitch: row, ..Default::default() }];
+        let mut form = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default().drm_format_modifier(if packed { COMPRESSED } else { LINEAR }).plane_layouts(&rows);
+        let mut external = vk::ExternalMemoryImageCreateInfo::default().handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        made.image = d.raw.create_image(&create.tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT).push_next(&mut external).push_next(&mut form), None)?;
+        let needs = d.raw.get_image_memory_requirements(made.image);
+        let mut can = vk::MemoryFdPropertiesKHR::default();
+        d.memory_fd.get_memory_fd_properties(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT, file.as_raw_fd(), &mut can)?;
+        let kinds = needs.memory_type_bits & can.memory_type_bits;
+        if kinds == 0 { return Err(vk::Result::ERROR_INVALID_EXTERNAL_HANDLE); }
+        // The driver keeps the file it is given.
+        let own = libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0);
+        let mut import = vk::ImportMemoryFdInfoKHR::default().handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT).fd(own);
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(made.image);
+        let allocate = vk::MemoryAllocateInfo::default().allocation_size(needs.size).memory_type_index(kinds.trailing_zeros()).push_next(&mut import).push_next(&mut dedicated);
+        made.memory = d.raw.allocate_memory(&allocate, None).inspect_err(|_| { libc::close(own); })?;
+        Ok(())
+    })
 }
 
 pub unsafe extern "system" fn create(device: vk::Device, info: *const vk::SwapchainCreateInfoKHR, _: *const vk::AllocationCallbacks, out: *mut vk::SwapchainKHR) -> vk::Result {
@@ -263,8 +239,16 @@ pub unsafe extern "system" fn create(device: vk::Device, info: *const vk::Swapch
         state: Mutex::new(State { drawing: 0, free: (0..count).map(|i| (i, None)).collect(), last_drawn: (0..count).map(|_| None).collect(), times: Times::default(), listening: false, closed: false }),
         news: Condvar::new(),
     };
-    for _ in 0..count {
-        match make_image(&chain.device, info) {
+    let s = chain.link.as_raw_fd();
+    let hdr = info.image_color_space == vk::ColorSpaceKHR::HDR10_ST2084_EXT;
+    let api = chain.device.api;
+    let introduce = || dglink::send(s, &Message::new(kind::HELLO, &[dglink::VERSION, dglink::ROLE_FRAMES, libc::getpid(), window as i32, api]), None)
+        .and_then(|_| dglink::send(s, &Message::new(kind::SWAPCHAIN, &[info.image_extent.width as i32, info.image_extent.height as i32, count as i32, hdr as i32]), None));
+    // Where the app makes the buffers it has to know first what for.
+    let ask = cfg!(not(target_os = "android"));
+    let mut sent = if ask { introduce() } else { Ok(()) };
+    for n in 0..count {
+        match screen_buffer(&chain.device, info, s, n as usize) {
             Ok(i) => chain.images.push(i),
             Err(e) => {
                 log!("no screen buffer {}x{} {:?}: {e:?}", info.image_extent.width, info.image_extent.height, info.image_format);
@@ -272,21 +256,22 @@ pub unsafe extern "system" fn create(device: vk::Device, info: *const vk::Swapch
             }
         }
     }
-    let s = chain.link.as_raw_fd();
-    let hdr = info.image_color_space == vk::ColorSpaceKHR::HDR10_ST2084_EXT;
-    let api = chain.device.api;
-    let mut sent = dglink::send(s, &Message::new(kind::HELLO, &[dglink::VERSION, dglink::ROLE_FRAMES, libc::getpid(), window as i32, api]), None)
-        .and_then(|_| dglink::send(s, &Message::new(kind::SWAPCHAIN, &[info.image_extent.width as i32, info.image_extent.height as i32, count as i32, hdr as i32]), None));
+    if !ask { sent = introduce(); }
+    #[cfg(target_os = "android")]
     for (n, i) in chain.images.iter().enumerate() {
         sent = sent.and_then(|_| dglink::send(s, &Message::new(kind::BUFFER, &[n as i32]), None)).and_then(|_| {
-            match AHardwareBuffer_sendHandleToUnixSocket(i.buffer, s) { 0 => Ok(()), e => Err(std::io::Error::from_raw_os_error(-e)) }
+            match AHardwareBuffer_sendHandleToUnixSocket(i.behind.0, s) { 0 => Ok(()), e => Err(std::io::Error::from_raw_os_error(-e)) }
         });
     }
     if let Err(e) = sent {
         log!("buffers not handed over: {e}");
         return vk::Result::ERROR_SURFACE_LOST_KHR;
     }
-    let packed = match qualcomm(chain.images[0].buffer) { Some(true) => " compressed", Some(false) => " in plain rows", None => "" };
+    #[cfg(target_os = "android")]
+    let packed = buffers::qualcomm(chain.images[0].behind.0);
+    #[cfg(not(target_os = "android"))]
+    let packed = Some(chain.images[0].behind.0);
+    let packed = match packed { Some(true) => " compressed", Some(false) => " in plain rows", None => "" };
     log!("window {window:#x}: {count} screen buffers {}x{} {:?} {:?}{}{packed}, interface {api}", info.image_extent.width, info.image_extent.height, info.image_format, info.present_mode, if hdr { " HDR10" } else { "" });
     *out = vk::SwapchainKHR::from_raw(Box::into_raw(Box::new(chain)) as u64);
     vk::Result::SUCCESS
@@ -510,13 +495,6 @@ pub unsafe extern "system" fn present(queue: vk::Queue, info: *const vk::Present
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_buffer_says_how_it_is_laid_out() {
-        let magic = i32::from_be_bytes(*b"gmsm");
-        assert_eq!([layout(&[magic, 0x0800_0001, 0]), layout(&[magic, 1, -1]), layout(&[7, 0x0800_0000, 0])], [Some(true), Some(false), None]);
-        assert_eq!([layout(&[0, 1, 0x0a00_0000]), layout(&[0, 1, 0x200])], [Some(true), Some(false)]);
-    }
 
     #[test]
     fn a_buffer_the_display_still_reads_comes_last() {

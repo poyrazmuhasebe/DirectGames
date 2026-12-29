@@ -1,0 +1,45 @@
+# What the app fetches for games with Easy Anti-Cheat: Wine for x86-64 Linux, a small Linux and FEX (native/fexlinux/pack.sh).
+name: linuxpack
+on:
+  push: { paths: ['native/fexlinux/pack.sh', 'native/fexlinux/drv/**', '.github/workflows/linuxpack.yml'], branches: ['feat/**'] }
+  workflow_dispatch:
+    inputs:
+      fexlinux: { description: 'Number of the fexlinux run', default: '52415349163' }
+      fexwine: { description: 'Number of the fexwine run', default: '52392876098' }
+env:
+  FEXLINUX: ${{ inputs.fexlinux || '52415349163' }}
+  FEXWINE: ${{ inputs.fexwine || '52392876098' }}
+  VERSION: '2'
+  PROTON: https://gitlab.com/api/v4/projects/droiddeck%2FDroidDeck-Proton/packages/generic/release-files/DroidDeck-Proton-11-19.12/DroidDeck-Proton-11-19.12-x86_64.tar.gz
+  PROTON_SHA: c8d08998006bf607c80fde0198994bb20c3c559684336f623ccec774709d08d5
+  DRIVER: v27.0.0-20261228-r4
+permissions: { contents: read, actions: read }
+jobs:
+  pack:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    env: { GH_TOKEN: '${{ github.token }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -q; sudo apt-get install -yq --no-install-recommends patchelf zstd unzip gcc-x86-64-linux-gnu libc6-dev-amd64-cross > /dev/null
+          command -v cargo || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+      - name: Our own parts
+        working-directory: native
+        env: { CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: x86_64-linux-gnu-gcc }
+        run: |
+          rustup target add x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu
+          cargo build --release --target x86_64-unknown-linux-gnu -p dgpads --lib
+          cargo build --release --target aarch64-unknown-linux-gnu -p dgvk --lib
+      - name: Everything else
+        run: |
+          mkdir -p "$RUNNER_TEMP/w/proton" && cd "$RUNNER_TEMP/w"
+          cp "$GITHUB_WORKSPACE"/native/target/x86_64-unknown-linux-gnu/release/libdgpads.so "$GITHUB_WORKSPACE"/native/target/aarch64-unknown-linux-gnu/release/libdgvk.so .
+          gh run download $FEXLINUX -R $GITHUB_REPOSITORY -n fexlinux -D . && gh run download $FEXLINUX -R $GITHUB_REPOSITORY -n x64root -D . && gh run download $FEXWINE -R $GITHUB_REPOSITORY -n fexwine -D fexwine
+          curl -sSfL --retry 4 -o proton.tar.gz "$PROTON"; echo "$PROTON_SHA  proton.tar.gz" | sha256sum -c; tar xzf proton.tar.gz -C proton; rm proton.tar.gz
+          gh release download $DRIVER -R The412Banner/Banners-Turnip -p '*Banners-AIO-Linux.zip' -O driver.zip
+          mkdir arm64; docker run --rm -v "$PWD/arm64:/out" ubuntu:26.04 bash -c 'apt-get update -q && apt-get install -yq --no-install-recommends libx11-xcb1 libxcb-dri3-0 libxcb-present0 libxcb-randr0 libxcb-shm0 libxcb-sync1 libxcb-xfixes0 libxshmfence1 libwayland-client0 libdrm2 libbsd0 libzstd1 zlib1g libffi8 && cp -L /usr/lib/aarch64-linux-gnu/lib{X11-xcb,Xau,Xdmcp,bsd,md,drm,ffi,wayland-client,xcb,xcb-*,xshmfence,z,zstd}.so.* /out/' > /dev/null
+          bash "$GITHUB_WORKSPACE/native/fexlinux/pack.sh" $VERSION
+      - uses: actions/upload-artifact@v4
+        with: { name: linuxpack, path: '${{ runner.temp }}/w/out', retention-days: 30, compression-level: 0 }

@@ -59,7 +59,9 @@ class MenuTest {
     private var shape by mutableIntStateOf(0)
     private var shows by mutableStateOf(setOf("Graph", "Processor", "Graphics", "Memory", "Temperatures", "Power"))
 
-    private fun open(lines: @Composable () -> Unit) {
+    /** [touch]: the menu is moved with a finger, not with a controller. */
+    private fun open(touch: Boolean = false, lines: @Composable () -> Unit) {
+        val finger = object : androidx.compose.ui.input.InputModeManager { override val inputMode = InputMode.Touch; override fun requestInputMode(inputMode: InputMode) = false }
         rule.setContent {
             val input = LocalInputModeManager.current
             val first = remember { FocusRequester() }
@@ -68,7 +70,7 @@ class MenuTest {
                 repeat(20) { withFrameNanos { }; if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect }
             }
             AppTheme {
-                CompositionLocalProvider(LocalPicks provides picks) {
+                CompositionLocalProvider(LocalPicks provides picks, LocalInputModeManager provides if (touch) finger else input) {
                     Column(Modifier.testTag("menu").width(390.dp).heightIn(max = 290.dp).background(Color(0xF2121828)).padding(10.dp)) {
                         Lines(place, Modifier.testTag("list").weight(1f, fill = false).focusRequester(first).focusGroup()) { lines() }
                     }
@@ -108,6 +110,14 @@ class MenuTest {
 
     private fun shot(name: String) = rule.runOnIdle {
         val v = rule.activity.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+        v.draw(Canvas(b))
+        File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) }
+    }
+
+    /** A sheet is a window of its own. */
+    private fun sheet(name: String) = rule.runOnIdle {
+        val v = org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(b))
         File("build/shots").apply { mkdirs() }.resolve("$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 90, it) }
@@ -228,6 +238,27 @@ class MenuTest {
         pads.close()
     }
 
+    /** A game that looks for a controller only once, at its start, would miss one that comes with the first touch. */
+    @Test fun `the buttons on the screen are a controller before they are touched`() {
+        com.directgames.core.Paths.init(ApplicationProvider.getApplicationContext<android.app.Application>().apply { applicationInfo.nativeLibraryDir = "/tmp" })
+        val told = ArrayList<String>()
+        fun pads() = com.directgames.play.Pads(ApplicationProvider.getApplicationContext(), object : com.directgames.play.Pads.Way {
+            override fun open(n: Int) { told += "open $n" }
+            override fun tell(n: Int, buttons: Int, lx: Float, ly: Float, rx: Float, ry: Float, l2: Float, r2: Float, directions: Int) { told += "$n: $buttons" }
+            override fun close(n: Int, opened: Boolean) {}
+        })
+        pads().apply { connect(); assertEquals("nothing to play with", emptyList<String>(), told); close() }
+        pads().apply {
+            connect(first = true); assertEquals(listOf("open 0", "0: 0"), told)
+            screen(com.directgames.play.PadState().also { it.buttons = 1 }); assertEquals("the same controller", listOf("open 0", "0: 0", "0: 1"), told)
+            screen(null); assertEquals("let go, still there", "0: 0", told.last()); close()
+        }
+        val wanted = com.directgames.play.OnScreen.Companion::wanted
+        assertTrue(wanted("auto", false) { false }); assertTrue(!wanted("auto", true) { false }); assertTrue(!wanted("auto", false) { true })
+        assertTrue(wanted("on", true) { true }); assertTrue(!wanted("off", false) { false })
+        assertTrue(com.directgames.play.Layout.of(null).pad)
+    }
+
     /** For all games and for one alone; seen in the line, and still there when read again. */
     @Test fun `the opacity of the buttons stays as chosen`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
@@ -245,6 +276,38 @@ class MenuTest {
         assertEquals(100, com.directgames.core.Handling.of(library.load().first { it.id == game.id }).touchOpacity)
         assertEquals("the others keep theirs", 70, settings.touchOpacity)
         settings.touchOpacity = 60
+    }
+
+    @Test fun `a controller's buttons become keys`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.directgames.core.Paths.init(app.apply { applicationInfo.nativeLibraryDir = "/tmp" })
+        val settings = com.directgames.core.Settings; val library = com.directgames.core.Library
+        val keys = com.directgames.play.PadMap.KEYS; val a = com.directgames.play.Act.PAD
+        settings.padKeys = ""
+        val game = library.add(File(app.filesDir, "keys.exe"), "Keys")
+        var how by mutableStateOf(com.directgames.core.Handling.app)
+        open { PadKeysLine(how) {} }
+        fun click(what: SemanticsMatcher) { rule.onNode(what and hasClickAction()).performClick(); rule.waitForIdle() }
+        fun preset(name: String) { click(hasText("Preset")); rule.onNode(hasTextExactly(name) and hasClickAction()).performScrollTo().performClick(); rule.waitForIdle() }
+        fun line(name: String, value: String) = rule.onNode(hasText(name) and hasText(value)).assertExists("$name does not say $value")
+        line("Buttons as keys", "Off"); click(hasText("Buttons as keys")); line("Preset", "Off"); line("A", "Unchanged")
+        // The pointer's speed only where something moves it.
+        rule.onAllNodesWithText("Pointer speed").assertCountEquals(0)
+        preset("Keyboard and mouse"); line("Preset", "Keyboard and mouse"); line("A", "Space"); assertEquals(keys.toString(), settings.padKeys)
+        val speed = settings.pointerSpeed
+        line("Pointer speed", "$speed %"); click(hasText("Pointer speed")); rule.onNode(hasTextExactly("60 %") and hasClickAction()).performScrollTo().performClick(); rule.waitForIdle()
+        line("Pointer speed", "60 %"); assertEquals(60, settings.pointerSpeed); settings.pointerSpeed = speed
+        click(hasText("A") and hasText("Space")); click(hasText("Enter")); click(hasText("Done"))
+        line("A", "Enter"); line("Preset", "Own"); sheet("keys"); assertEquals(keys.with(a, listOf(0x1c)).toString(), settings.padKeys)
+        click(hasText("A") and hasText("Enter")); sheet("keys-action"); click(hasText("Restore"))
+        line("A", "Unchanged"); val left = keys.with(a, emptyList()).toString(); assertEquals(left, settings.padKeys)
+        click(hasText("✕")); line("Buttons as keys", "${keys.acts.size - 1} changed")
+        // A game follows the app until it has its own; its own may be none at all.
+        how = com.directgames.core.Handling.of(game); rule.waitForIdle(); assertEquals(left, how.padKeys)
+        click(hasText("Buttons as keys")); preset("Off"); line("A", "Unchanged"); click(hasText("✕")); line("Buttons as keys", "Off")
+        assertEquals("", com.directgames.core.Handling.of(library.load().first { it.id == game.id }).padKeys)
+        assertEquals("the others keep theirs", left, settings.padKeys)
+        settings.padKeys = ""
     }
 
     @Test fun `a picture size of one's own`() {
@@ -393,6 +456,15 @@ class MenuTest {
         assertTrue("$at", at > 0)
         rule.mainClock.advanceTimeBy(1500); rule.waitForIdle()
         assertTrue("$at, then ${place.scroll.value}", place.scroll.value > 0)
+    }
+
+    /** A tester's (Mali-G720): the processor's card is taller than what lies below it, and the page sprang back up to it. */
+    @Test fun `a page moved to its end with a finger stays there`() {
+        open(touch = true) { TaskTabs(listOf("Programs", "Performance", "Details"), 1) {}; LoadCards(Load(null, null, List(8) { Load.Core(null, 0) }, "Mali-G720 MC7", null, null, null, 900, 7000, 11264)) }
+        rule.onNodeWithTag("list").performTouchInput { swipeUp() }; rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1500); rule.waitForIdle(); shot("load-end")
+        assertTrue("${place.scroll.maxValue}", place.scroll.maxValue > 0); assertEquals("lines at ${place.tops}, room ${place.room}", place.scroll.maxValue, place.scroll.value)
+        rule.onNodeWithText("Memory").assertIsDisplayed()
     }
 
     @Test fun `cards come in over the game and leave by themselves`() {

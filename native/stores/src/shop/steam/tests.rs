@@ -335,7 +335,7 @@ fn the_library_shows_games_only() {
     assert_eq!((f.version.as_str(), f.bytes, f.download), ("1", 40 + 4 + 7 + 6, 20 + 4 + 7 + 6));
     assert_eq!(f.languages.iter().map(|l| (l.id.as_str(), l.bytes, l.on)).collect::<Vec<_>>(), [("english", 7, false), ("german", 4, true)]);
     // 5003 is not the account's; music is offered, but not chosen.
-    assert_eq!(f.extras.iter().map(|e| (e.id.as_str(), e.name.as_str(), e.bytes, e.on)).collect::<Vec<_>>(), [("5001", "More", 5, true), ("5002", "Sound", 3, false)]);
+    assert_eq!(f.extras.iter().map(|e| (e.id.as_str(), e.name.as_str(), e.bytes, e.download, e.on)).collect::<Vec<_>>(), [("5001", "More", 5, 5, true), ("5002", "Sound", 3, 3, false)]);
     assert_eq!(s.newest(&o[1]).unwrap().as_deref(), Some("1"));
 }
 

@@ -38,6 +38,11 @@ class MacTest {
         val all = Mac.find(File(temp.root, "Games")).associate { it.name to Mac.problem(it) }
         assertEquals(setOf("Star Trail", "Old"), all.keys)
         assertEquals("Made for Intel Macs only", all["Old"])
+        // One picked by itself is that one alone, whatever lies beside it; also from a folder inside it.
+        val older = app("Games/Star Trail/1.0/Star Trail.app", "trail", "com.a.trail", program(arm))
+        assertEquals(2, Mac.find(File(temp.root, "Games/Star Trail")).size)
+        for (f in listOf(good, File(good, "Contents"), File(good, "Contents/MacOS"))) assertEquals(listOf(File(good, "Contents/MacOS/trail")), Mac.find(f).map { it.executable })
+        older.deleteRecursively()
         val b = Mac.main(File(temp.root, "Games/Star Trail"))!!
         assertEquals("com.a.trail", b.bundleId)
         assertEquals(good.path, Mac.bundle(b.executable!!)!!.path)

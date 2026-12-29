@@ -154,8 +154,23 @@ static void direct_map_device_extensions( struct vulkan_device_extensions *ext )
     if (ext->has_VK_KHR_external_fence_fd) ext->has_VK_KHR_external_fence_win32 = 1;
 }
 
+#if GE_INTERFACE
+static VkColorSpaceKHR direct_map_colorspace( VkColorSpaceKHR space, struct client_surface *client )
+{
+    return space;
+}
+
+static void direct_surface_set_alpha( VkCompositeAlphaFlagBitsKHR alpha, struct client_surface *client )
+{
+}
+#endif
+
 static const struct vulkan_driver_funcs vulkan_funcs =
 {
+#if GE_INTERFACE
+    .p_vulkan_map_colorspace = direct_map_colorspace,
+    .p_vulkan_surface_set_alpha = direct_surface_set_alpha,
+#endif
     .p_vulkan_surface_create = direct_vulkan_surface_create,
     .p_get_physical_device_presentation_support = direct_presentation_support,
     .p_map_instance_extensions = direct_map_instance_extensions,
@@ -175,7 +190,12 @@ static const struct user_driver_funcs funcs =
     .pSetCursorPos = direct_SetCursorPos,
     .pClipCursor = direct_ClipCursor,
     .pSetIMECompositionRect = direct_SetIMECompositionRect,
+#if GE_INTERFACE
+    .pEnableIMEContext = direct_SetIMEInputActive,
+#else
     .pSetIMEInputActive = direct_SetIMEInputActive,
+    .pClipClientSurfaces = direct_ClipClientSurfaces,
+#endif
     .pClipboardWindowProc = direct_ClipboardWindowProc,
     .pUpdateDisplayDevices = direct_UpdateDisplayDevices,
     .pDestroyWindow = direct_DestroyWindow,
@@ -186,7 +206,6 @@ static const struct user_driver_funcs funcs =
     .pCreateWindowSurface = direct_CreateWindowSurface,
     .pWindowPosChanged = direct_WindowPosChanged,
     .pWindowMessage = direct_WindowMessage,
-    .pClipClientSurfaces = direct_ClipClientSurfaces,
     .pSysCommand = direct_SysCommand,
     .pVulkanInit = direct_VulkanInit,
     .pOpenGLInit = direct_OpenGLInit,

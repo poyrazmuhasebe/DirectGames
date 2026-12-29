@@ -23,8 +23,8 @@ pub fn unpack(file: &Path, inside: &str, only: &[&str], to: &Path) -> Result<usi
     Ok(count)
 }
 
-/// The mark stands in the program's own code, too; the archive's is followed by a version.
-fn starts(d: &[u8]) -> Option<usize> { d.windows(8).position(|w| w == b"7z\xBC\xAF\x27\x1C\x00\x04") }
+/// The mark stands in the program's own code, too; the archive's is followed by a version, 0.2 to 0.4.
+fn starts(d: &[u8]) -> Option<usize> { d.windows(8).position(|w| w.starts_with(b"7z\xBC\xAF\x27\x1C\x00") && (2..=4).contains(&w[7])) }
 
 #[no_mangle]
 pub extern "system" fn Java_com_directgames_core_Seven_unpack<'a>(mut env: jni::JNIEnv<'a>, _: jni::objects::JClass<'a>, file: jni::objects::JString<'a>, inside: jni::objects::JString<'a>, only: jni::objects::JString<'a>, to: jni::objects::JString<'a>) -> jni::sys::jint {
@@ -36,6 +36,21 @@ pub extern "system" fn Java_com_directgames_core_Seven_unpack<'a>(mut env: jni::
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn finds_archives_of_all_ages() {
+        for minor in 2..=4u8 { let d = [b"MZ..7z\xBC\xAF\x27\x1C code ".as_slice(), b"7z\xBC\xAF\x27\x1C\x00", &[minor]].concat(); assert_eq!(super::starts(&d), Some(d.len() - 8)) }
+        assert_eq!(super::starts(b"7z\xBC\xAF\x27\x1C\x01\x04"), None);
+    }
+
+    /// GAME=file.7z cargo test --lib seven -- --ignored takes_all
+    #[test] #[ignore]
+    fn takes_all_out() {
+        let to = std::env::temp_dir().join(format!("seven-all-{}", std::process::id()));
+        let n = super::unpack(std::path::Path::new(&std::env::var("GAME").unwrap()), "", &[""], &to).unwrap();
+        for f in std::fs::read_dir(&to).unwrap() { let f = f.unwrap(); println!("{n}: {} {}", f.path().display(), f.metadata().unwrap().len()) }
+        assert!(n > 0);
+    }
+
     /// With NVIDIA's installer: PHYSX=file cargo test --lib seven -- --ignored
     #[test] #[ignore]
     fn takes_physx_out() {

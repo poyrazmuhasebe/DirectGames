@@ -112,7 +112,7 @@ impl Build {
         for d in self.depots.iter().filter(|d| d.product == self.product) {
             for l in d.languages.iter().filter(|l| !l.is_empty()) {
                 let at = all.iter().position(|p| p.id == *l).unwrap_or_else(|| { all.push(Part { id: l.clone(), name: LANGUAGES.iter().find(|n| n[0] == l).map_or(l.clone(), |n| n[3].into()), ..Default::default() }); all.len() - 1 });
-                if d.languages.len() == 1 { all[at].bytes += d.bytes; }
+                if d.languages.len() == 1 { all[at].bytes += d.bytes; all[at].download += d.download; }
             }
         }
         all.sort_by_key(|p| (LANGUAGES.iter().position(|l| l[0] == p.id).unwrap_or(99), p.id.clone()));
@@ -537,11 +537,11 @@ impl Shop for Gog {
         if b.extras.iter().any(|(p, _)| b.size(p, &language).0 > 0) {
             let mine: HashSet<String> = list(&self.ask("embed.gog.com/user/data/games")?["owned"]).map(id).collect();
             for (p, name) in &b.extras {
-                let size = b.size(p, &language).0;
-                if size > 0 && mine.contains(p) { extras.push(Part { id: p.clone(), name: if name.is_empty() { p.clone() } else { name.clone() }, bytes: size, on: true }); }
+                let (bytes, download) = b.size(p, &language);
+                if bytes > 0 && mine.contains(p) { extras.push(Part { id: p.clone(), name: if name.is_empty() { p.clone() } else { name.clone() }, bytes, download, on: true }); }
             }
         }
-        Ok(Offer { version: b.id, bytes, download, languages, extras })
+        Ok(Offer { version: b.id, bytes, download, languages, extras, ..Default::default() })
     }
 
     fn install(&self, game: &Owned, wish: &Wish, task: &dyn Task) -> Res<Installed> {

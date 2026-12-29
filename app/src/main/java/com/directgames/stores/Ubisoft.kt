@@ -21,7 +21,10 @@ object Ubisoft {
     /** The part of a game that looks for Ubisoft Connect. */
     private val loader = Regex("(?:upc_r2|uplay_r[12]|ubiorbitapi_r2)_loader(?:64)?\\.dll", RegexOption.IGNORE_CASE)
 
-    fun on(game: GameEntry): Boolean = game.app == null && !game.mac && game.exe.isNotEmpty() && known.getOrPut(game.exe) { File(game.exe).parentFile?.list().orEmpty().any { loader.matches(it) } }
+    /** For games out of a store. One added by hand starts as it is, unless its user wants the sign-in ([GameEntry.account]). */
+    fun on(game: GameEntry): Boolean = (game.origin != null || game.account) && there(game)
+
+    fun there(game: GameEntry): Boolean = game.app == null && !game.mac && game.exe.isNotEmpty() && known.getOrPut(game.exe) { File(game.exe).parentFile?.list().orEmpty().any { loader.matches(it) } }
 
     /** Ubisoft's part done by us, the game needs no Steam. */
     fun plain(o: Origin) = if (o.store == StoreId.STEAM) o.copy(options = o.options + ("start" to "exe")) else o

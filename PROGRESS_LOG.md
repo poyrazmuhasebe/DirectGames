@@ -2,6 +2,135 @@
 
 Versions: the owner started the count again on 2026-12-23, 9:09 PM EST. After 0.8.3 comes 0.0.1, then 0.0.2, 0.0.3 and so on, one step each time. Android's version code stays at 23 for all of them until a stable release (owner, 9:10 PM EST); it must never go below 23, or the phone refuses the update.
 
+## 2026-12-29 7:26 AM EST — ICU for launchers that need it (main)
+- Tester (Telegram, 0.8.1, POCO with Adreno 730): Albion Online (Steam 761890) ends before a picture, with both Wines. Log: `loader_init "icuuc.dll" failed to initialize`, c0000142. Cause: our Wine's icu.dll, icuuc.dll and icuin.dll only lead on to ICU 68, which Proton ships apart and we do not; so every program that needs ICU at its start (Qt 6 with its browser) ends at once.
+- Fix: WindowsPart.ICU, 64-bit, 9.9 MB, the Unicode Consortium's own build (sums as in DroidDeck-Proton's icu/README), packed as icu-68.2.tzst in the Nightlies release directgames-parts. Found from the files of the game, or from the log after a failed start.
+- Proof without a screen on the Odin, own small program that needs icuuc and icuin: both Wines fail the same way without it and give right answers with it. Build run 52516832755 green. Albion Online itself NOT tried. Backup main-before-icu.
+- #15 tested on the Red Magic and merged from there (7:10 AM); #7, #9, #14 are still being tested there.
+- Open: FYZ asks for Retro consoles that look like the Games tab (large picture behind, own art): user's word.
+
+## 2026-12-29 7:12 AM EST — Pull request #15 merged after a test on the Red Magic (owner, 6:33 AM: "if good have it merge")
+- #15 (poyrazmuhasebe, issue #10): the on-screen controller is there from the start of a game. Red Magic 12 Pro, Adreno 850, its test app beside main, own test program that asks XInput at its start: main = no controller, it comes 0.7 s later (2 of 2); #15 = there at once (3 of 3), the on-screen A arrives on the same controller. On-screen buttons Off = not there. A real controller, plugged in before or after the start, is the same first controller. Horizon Zero Dawn: D-pad and A of the screen work in its menu. No crash.
+- Not tried: Ys X itself (not at hand), steering with a keyboard and mouse connected. Backup refs/backup/20261229/main-before-pr15. Not released.
+
+## 2026-12-29 6:47 AM EST — Tasks > Performance no longer springs back up (main)
+- Mali tester (Telegram, 0.8.0, Mali-G720, video): the page went back to the top by itself. Cause: moved by a finger a list came to rest at the nearest top of a line; with the tall processor card at the top that was the card's own top, also from the very end of the list. Fix: the end of a list is a resting place too (`ListPlace.nearest`), for all menus.
+- Proof: `a page moved to its end with a finger stays there` fails without the fix (run 52513393466) and passes with it (run 52513389272, all jobs green). A first version of the test passed without the fix: the test menu counts as moved by a controller, so touch has to be said. NOT device-tested.
+- Backup main-before-performance-scroll. His second point (variables: one per line) needs nothing.
+- The Red Magic tests #7, #9, #14, #15 at the moment and merges #15 if good.
+
+## 2026-12-29 6:30 AM EST — Pull request #9 merged, Claude reviews by itself (main)
+- Claude's review runs by itself (secret set 6:23 AM, feat/claude-review merged, backup main-before-claude-review): first run on #9 took ~90 s, verdict ready, one small point: "Not enough space" can be shown wrongly when a stopped copy or ZIP move is continued (`Fill.Rooms()` counts the whole size, `PortData.needs()` does not). OPEN, small.
+- #9 (sizes before an installation, poyrazmuhasebe) merged at 6e76b2d9 after reading its last commit eacd08a and with all five jobs green (run 52509716070). Backup main-before-install-sizes. NOT device-tested.
+- #15 (on-screen controller there from the start, issue #10): read, harmless, small, green, CodeRabbit without a finding, fits with #9. Waits for the user's word.
+- Next: #7, #9, #14 to be tried on the Odin when the screen is free; then the next release (user's word).
+
+## 2026-12-29 6:20 AM EST: #7 and #14 of poyrazmuhasebe merged (owner, 6:11 AM: "merge them if ready")
+- #7: a controller's buttons as keys and mouse. All tests green together with Retro; tried by lgc2935 on an RG477V and an Odin 3 before the pointer became slower. #14: sound of videos (Dragon Quest Builders 2, #11; tried by zdyyy95); new parts parts-9856e758 from media run 52501455056.
+- Read in full before merging: nothing harmful. Backup refs/backup/20261229/main-before-pr7-pr14.
+- #9 (sizes) waits: CodeRabbit found a refused move that would fit, and no "Again" after a failed request.
+- Next: this build on the Odin.
+
+## 2026-12-29 6:15 AM EST: 0.8.1 RELEASED (tag 1e537041, release run 52507485087), README in a new shape
+- Seven files; the plain one is byte for byte the tested build. Installed on the Odin.
+- README: badges, contents, sections to open, and a line that AI tools are used in development (owner, 6:09 AM). The next release text keeps "What's new" there up to date.
+
+## 2026-12-29 6:10 AM EST: 0.8.1 with Retro (owner, 6:02 AM: "release 0.8.1 with retro instead, then look at the pull requests")
+- In it: everything of feat/retro and Saves > Retro (feat/retro-saves, backup and restore proven on the Odin). Build 9bab8a39, run 52506770024.
+- Pull requests of others now get CodeRabbit's look, all tests and an app to try beside the real one (pr-test.yml, no secrets; GitHub blocks pull_request_target by default, so old builds go once a day). First use: #9 and #7.
+
+## 2026-12-29 5:05 AM EST: the owner's test, memory cards, a rare freeze (feat/retro 47c0d82e, on the Odin)
+- Owner, 4:17-4:22 AM: Burnout 3 "works well" (59.9 a second, WFG 120, memory card, states). "wrap it up" at 5:01 AM.
+- Fixed: memory cards of PlayStation 2 lay among the engine's own files and would have gone with the app; now a link to DirectGames/Retro/saves/ps2/memcards, what was there moves (owner's card compared, same). Dreamcast: a card for each game, with the saves.
+- Fixed: about 2 of 100 starts closed at once ("Reading a state that was created after the snapshot"): Shelf was made while the first picture was drawn; now before it, also for Mac games.
+- OPEN, cause unknown: Burnout 3 sometimes stands still at its first LOADING bar, about 8 s after the start (0 a second, sound gone, menu works). With WFG on 4 times (2 of 8 in the counted row, none in 13 after it and none in 12 at the end); off: 0 of 17; the engine alone (bench): 0 of about 40 fresh starts and 60 restarts with a state loaded. The emulated processor's thread runs without its cycle count moving (MTGS.c mtgs_wait_or_wedge gives doubles once a second). Loading a state does not free it.
+- Next for it: /sdcard/Download/cardtest/many.sh (many starts, keeps the stacks of a freeze), then registers and code at the spot; try without ONCE, LSFG instead of WFG, ARMSX2.
+- Not done: a whole race, changing discs, adding one console's folder, long play.
+- Lesson: a frozen game's picture is older than the last thing I did; the first suspect (loading a state) was wrong. Look at the picture before, too.
+
+## 2026-12-29 12:45 AM EST: Retro tab, every game tried in the app (feat/retro, on the Odin)
+- All 111 games of 31 consoles started from the app on the Odin 3 Portal: right picture, their console's speed, no crash. Controls with the real controller in Sonic, Metal Slug 3 (coin, start), San Andreas (stick) and Wii Sports (pointer); a finger in New Super Mario Bros. (DS). Not played further than their first scenes.
+- Red Magic 12 Pro (strict SELinux), build 231d0df5: PlayStation 2, GameCube, PSP, Dreamcast with on-screen buttons at full speed. New Super Mario Bros. needs the console's own files there.
+- Fixed on the way: .7z of older versions; saved states 160 to 17 MB; the place is kept when the app is left (Load where you stopped); the app's icon closed the open game, also for Windows games (MainActivity was singleTask); very short presses; Nunchuk and the pointer's height on the Wii; rings in the tube look; covers missing at libretro's server come from its GitHub; a missing BIOS opens the page to choose it.
+- Frame generation gets only new pictures: San Andreas 30 to 60 (LSFG x2).
+- Open: discs changed in a game with several (none at hand), Famicom Disk System, Game Boy Color and SG-1000 (no games at hand), Mali phones, long play.
+
+## 2026-12-28 11:35 PM EST: Retro tab, games of old consoles (feat/retro, first test on the Odin)
+- Owner, 10:21-10:34 PM: a Retro tab with each console as a tile and its games behind it; a folder with all games or one console's folder is added, BIOS found by itself, covers fetched; settings per console in and out of a game; side menu, frame generation where possible; build all, test all, an app in the morning.
+- Built: native/retro (libdgretro.so, our own host for libretro engines: OpenGL ES, Vulkan and plain pictures, sound, saved states), retro/ (34 consoles, 35 engines from buildbot.libretro.com, covers from thumbnails.libretro.com, BIOS by name and MD5), ui/RetroPages.kt, ui/RetroOverlay.kt. Process ":retro", one engine per process.
+- Settings come from the engines themselves; a short list first, the rest behind "All settings"; for one game or for all of a console.
+- Host alone (bench, about 110 games of 31 consoles on the Odin 3 Portal): every one draws and runs at its console's speed, states saved and loaded.
+- App e26f31fb (run 52446864901, green), Odin: Roms folder on the SD card added, 31 consoles and 111 games at once, covers, PlayStation 2 with LSFG 60 to 120, states with pictures, side menu.
+- Mistakes: covers one after another (now four at a time), "Load state" only after the menu was opened again, two DS screens above each other on a wide display.
+
+## 2026-12-28 10:19 PM EST: 0.8.0 RELEASED (tag 94601558, release run 52439849592)
+- Seven files; the plain one has the same contents as the tested build. On the Odin and the Red Magic.
+- Finished branches feat/eac and fix/store-signin removed, kept as refs/backup/20261228/branches/.
+
+## 2026-12-28 10:17 PM EST: 0.8.0 (owner, 10:04 PM: "get it all on main then release if all is good"; build 2427d7df, run 52438413586 green)
+- In it since the last entries: a Mac game picked by itself is found alone (DEFCON's folder holds two versions, both were listed), version 0.8.0 (40).
+- Checked with this build: Odin, Rocket League past Easy Anti-Cheat (200, 301) and signed in to Epic; Red Magic, DEFCON found from its .app folder; frame generation off, on, off in a running Mac game (build 6b3ccc19).
+- Seen: with the SD card busy (another program copying) the start waited over a minute for reading the game's files, without a word on the screen. Later: say what it does.
+
+## 2026-12-28 9:45 PM EST: games added by hand never ask for an Ubisoft or EA sign-in (fix/store-signin 814c503e, not on main yet)
+- Why: a tester's The Crew 2 (added by hand, no store mark on its page) got Ubisoft's login page at Play; from the desktop it started. Owner's rule: only games from Steam that need it, or games from a store, may ask.
+- Built: Ubisoft.on needs a store, Ea.on needs Steam. Tests: CoreTest (both), HomeTest (Play opens the game while nobody is signed in).
+- With it our stand-ins for Ubisoft and EA are off for games added by hand, also for people who are signed in.
+- Then (owner, 9:48 PM): a switch "Ubisoft sign-in" / "EA sign-in" in Options > Game, off, shown only for a game added by hand that has that part (GameEntry.account; 6b3ccc19, run 52436107749 green, all languages).
+- Odin, 6b3ccc19: The Crew 2 (added by hand) starts without our stand-in and shows its world after 40 s; the switch is there and off. That Play asks while nobody is signed in and the switch is on: in HomeTest only.
+- Next: main on the owner's word; part of the coming release.
+
+## 2026-12-28 9:37 PM EST: Easy Anti-Cheat, Mac picture and more ON MAIN (owner's order; tested code 7baa4662, run 52433957264 green)
+- Rocket League online as a new user on the Odin without root (owner, 9:31 PM, app e5b52e9c): question, download, fresh Windows, Epic sign-in, match with 7 real players, no kick.
+- Correction to the entry before: the package had no name lookup, so its "301" were the empty anti-cheat until the app began to write resolv.conf and hosts at each start (Net.servers, EasyAntiCheat.network). A check counts only with "Response Code: 200", no "null client" and EOS_Success.
+- Closed and started again at once, a game was ended by the clean-up of its first start: Runner.stop works once, start() ends the old one first.
+- Mac games: with frame generation or upscaling the picture was enlarged twice (right and bottom cut off); our part now draws in a view of its own. Proven on the Red Magic with Control. The same controller state is told once. "Mac game (folder)" in Add game.
+- Open: buttons counted twice in Lies of P (Mac; a tester's log is asked for), Rocket League itself on a phone with enforcing SELinux, other games with Easy Anti-Cheat, frame generation switched off and on in a Mac game.
+
+## 2026-12-28 8:26 PM EST: Easy Anti-Cheat without root, fetched by the app itself (feat/eac c6d378db, on the Odin)
+- Online match without root (owner, 7:31-7:34 PM, app f570a1aa): real server, BotsNone, protected session 130 s, no violation.
+- One package (native/fexlinux/pack.sh, workflow linuxpack, 129 MB, 667 MB unpacked) on Nightlies directgames-parts/linux-2.tar.zst; core/EasyAntiCheat.kt fetches it when a game asks for it the first time, after a question with size and risk. App build 52424044279, all tests green.
+- Proven on the Odin 3 Portal as a new user: question, download, 301, title screen 120 fps. Strict phone (Red Magic, enforcing, app filter), as an ordinary app outside DirectGames: 301 twice, picture with a test program ~460 fps. Rocket League itself has not run there.
+- Mistakes on the way: a library too old for the driver, our four display/sound files missing, links that led out of the package (the app's unpacker refused them, unpacking by hand had hidden it).
+- Also new: Add game > "Mac game (folder)"; not tried on a phone yet.
+
+## 2026-12-28 7:15 PM EST: Easy Anti-Cheat WITHOUT ROOT, cause of 256 found (feat/eac, app build running)
+- DroidDeck (org main ea28ca75) passes Rocket League's current module on the Odin without root (301). A kernel recording of both showed why: EAC reads comm/cmdline/status of the game's PARENT. Ours had ended, so the parent was the hidden process 1. My reading "it wants to see process 1" was wrong; root and the phone's debugging access only worked because process 1 is visible there.
+- Fix: native/extra/parent.c (child subreaper, stays alive) + DroidDeck's 0029. Test as DirectGames' own user without root: 301, 2 of 2; without 0029: 261, 2 of 2. rooted.c, ns.c and the question for root are gone.
+- Not tested yet: the app build, online play this way, a phone with enforcing SELinux and the app system call filter.
+
+## 2026-12-28 6:15 PM EST: Rocket League online with Easy Anti-Cheat, real players (owner, 6:08-6:12 PM; feat/eac 8502c7ad, rooted Odin 3 Portal)
+- The game's log: TryToPlayOnlineWithAntiCheat, a server in US-East (casual, Knock Out), "EAC: Beginning protected session", about two minutes, left by the player, "Ended protected session". No kick, no violation. About 119 frames a second.
+- The phone reached Android's heat stage "emergency" at 120 frames a second while charging.
+- Open: longer play, other games, phones that enforce SELinux, parts to download, switch, warning, translations.
+
+## 2026-12-28 6:01 PM EST: Rocket League played (a match against bots); sound, controller and loading screen built in (feat/eac 8502c7ad)
+- Owner, 5:44 PM: first match (part of the game's intro match against bots, on the phone; left after 43 s of play), controller by hand-made setting, 60 then 120 frames a second, Easy Anti-Cheat on, no violation in the log, 256 s.
+- Cause of the dead controller: Microsoft's own xinput1_3.dll beside the game finds nothing in Wine. Such an original now gives way to Wine's; Wine sees the pads through native/dgpads built for x86-64 Linux.
+- Sound: The412Banner/directaudio's relay. Test tone: no dropouts, 12 ms.
+- App run 52402933461 (HomeTest-tall failed once on the page of Android ports, passed on repeat), pack 52404011584. Device: fresh Windows folder, menu after about a minute.
+- Open: whether the owner hears it, an online match (his word), parts to download, switch, warning, translations, phones that enforce SELinux.
+
+## 2026-12-28 5:11 PM EST: Rocket League's title screen with Easy Anti-Cheat, in the app (feat/eac a786f2ec, root)
+- App run 52392125117, pack 52392995145, installed on the Odin 3 Portal. New: core/EasyAntiCheat.kt, third kind of Wine, native/extra/rooted.c.
+- Device: signed in with the owner's Epic account (his word), "301 successfully loaded", "bAntiCheatEnabled=(True)", no violation; title screen at 1280x720, about 62 frames a second, 5.4 GB of memory. Closed there. No match.
+- Mistake: told the owner that the phone would ask for root. Magisk 31.1 does not ask; the switch is in its Superuser tab. The app has to say so.
+- Open: menu, controller, sound, a match (ask first), parts to download, the late end of Wine after the .NET setup, phones that enforce SELinux.
+
+## 2026-12-28 4:41 PM EST: Easy Anti-Cheat with root: picture part works, Rocket League starts (feat/eac)
+- Owner: "let's build the root method for now". A real /proc in mounts of its own (ns.c), 0029 left out again.
+- Built: DroidDeck's FEX changes kept in native/fexlinux/droiddeck, Vulkan bridge on (run 52388438168); display part for the x86-64 Linux Wine (fexwine, run 52388685330); native/dgvk for Linux with names of its own (exports.rs); screen buffers made by the app (dglink MAKE/MADE).
+- Device (Odin 3 Portal, stand-in for the app, no screen): Vulkan and DirectX 11 cube about 510 frames a second, picture right; DirectX 12 starts. Rocket League: "301 successfully loaded", game starts, builds shaders, ends itself without Epic's start data.
+- Open: Epic start data (owner's account), app parts, sound, controller, game speed; compressed buffers not yet seen on a display; phones that enforce SELinux.
+
+## 2026-12-28 3:52 PM EST: Easy Anti-Cheat without root: the exact point where it says no (feat/eac, not built further)
+- As an ordinary app (user, groups, call filter, SELinux domain of the app; Odin is PERMISSIVE, an enforcing phone is still owed) with internet: module downloads (200), then "Launch Error: 256". Same result 5 of 5.
+- One thing at a time: real /proc + no call filter = 301 (3 of 3). Phone's /proc (hidepid) + no filter = 256 (5 of 5), also with a fresh /proc mounted with hidepid. Real /proc + the app's limits = 256, too (1 run, cause not looked for).
+- File requests compared: EAC's launcher opens /proc/1/comm, then cmdline and status. Android hides process 1 from apps (ENOENT): it ends right there. DroidDeck's 0029 (mount line) does not cover it, and their patches equal ours.
+- EAC's module for Rocket League: last-modified 2026-12-18. DroidDeck's Rocket League success on an Odin 3 was 12-11; Gears of War got 301 on an unrooted Samsung on 12-27 (their issue 5165). So: probably newer, stricter module per game (inferred, not proven).
+- NOT done: answering for process 1. That would be made-up evidence for the anti-cheat's own check, outside of what the owner agreed to. Owner decides about the way on.
+- Fixed on the way: the Linux base carried Docker's .dockerenv and empty proc/sys folders that hid the real ones (a PC program saw no processes at all).
+
 ## 2026-12-28 2:22 PM EST: Release 0.7.9
 - Owner, 2:08 PM: Mac logs, main and release, then Easy Anti-Cheat. Main took fix/game-folder (backup main-before-0.7.9).
 - App run 52365529244 (fff183a3, version code 39), five jobs green. RELEASED, latest: v0.7.9 = 4690b280, release run 52367209204, 7 files; the plain one sha256 cd291c9a..., the same bytes as the test app.

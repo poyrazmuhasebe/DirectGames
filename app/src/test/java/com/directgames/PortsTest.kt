@@ -855,6 +855,58 @@ class PortsTest {
         assertEquals(emptyList<String>(), PortCatalog.namesIn("`Data/x` and `Data/y`"))
     }
 
+    @Test fun `an archive's size is guessed close to what it becomes`() {
+        val noise = java.util.Random(7)
+        fun fill(f: File, bytes: Int, mixed: Boolean) = f.outputStream().buffered().use { o ->
+            val b = ByteArray(1 shl 16)
+            for (n in 0 until bytes step b.size) { if (mixed && n / b.size % 3 != 0) b.fill((n / b.size).toByte()) else noise.nextBytes(b); o.write(b, 0, minOf(b.size, bytes - n)) }
+        }
+        fun check(name: String, near: Double, make: (File) -> Unit) {
+            val src = tmp.newFolder(name).also(make)
+            val plan = PortData.Plan(src, File(tmp.newFolder("$name-to"), "game"), PortData.Shape.ZIP)
+            val list = PortData.files(plan)
+            val guess = PortData.zipped(list)
+            val real = PortData.copy(plan).length()
+            assertEquals("$name: $guess for $real", 1.0, guess.toDouble() / real, near)
+        }
+        // Small: packed once as a whole.
+        check("small", 0.001) { fill(File(it, "a.pak"), 3_000_000, true); File(it, "b.txt").writeText("hello"); File(it, "empty").createNewFile() }
+        // Large: from pieces.
+        check("large", 0.1) { d -> fill(File(d, "a.pak"), 40_000_000, true); fill(File(d, "film.bik"), 20_000_000, false); for (i in 0 until 300) fill(File(d, "s$i.wav"), 30_000, false) }
+        assertThrows(InterruptedException::class.java) { PortData.zipped(PortData.files(PortData.Plan(File(tmp.root, "large"), tmp.root, PortData.Shape.ZIP))) { false } }
+    }
+
+    @Test fun `only what is written anew needs room`() {
+        val src = tmp.newFolder("room").also { File(it, "a").writeBytes(ByteArray(5000)) }
+        val to = File(tmp.root, "roomy/game")
+        fun needs(shape: PortData.Shape, move: Boolean) = PortData.Plan(src, to, shape, move = move).let { PortData.needs(it, PortData.files(it)) }
+        assertTrue(PortData.oneVolume(src, to))
+        assertEquals(5000L, needs(PortData.Shape.FOLDER, false)); assertEquals(0L, needs(PortData.Shape.FOLDER, true))
+        // The game goes only once the archive is whole.
+        assertTrue(needs(PortData.Shape.ZIP, true) in 1..1000)
+        assertTrue(PortData.oneRoom(src, to))
+        assertEquals(115L, PortData.spare(100, 1000)); assertEquals(1001L, PortData.spare(990, 1000)); assertEquals(1010L, PortData.spare(1010, 1000))
+        // An archive that is there spares the room only when it holds just these files.
+        val zip = PortData.Plan(src, to, PortData.Shape.ZIP, move = true)
+        zip.zipFile.parentFile!!.mkdirs(); zip.zipFile.writeText("another"); assertTrue(PortData.needs(zip, PortData.files(zip)) > 0)
+        zip.zipFile.delete(); PortData.copy(PortData.Plan(src, to, PortData.Shape.ZIP)); assertEquals(0L, PortData.needs(zip, PortData.files(zip)))
+        // What was copied before is not written again, a file that changed is.
+        val again = PortData.Plan(src, to, PortData.Shape.FOLDER, record = File(tmp.root, "copied.json"))
+        File(src, "b").writeBytes(ByteArray(300)); PortData.copy(again); assertEquals(0L, PortData.needs(again, PortData.files(again)))
+        File(src, "b").writeBytes(ByteArray(400)); assertEquals(400L, PortData.needs(again, PortData.files(again)))
+        val far = File("/dev/shm")
+        if (far.isDirectory && !PortData.oneVolume(src, far)) {
+            val (one, two) = java.util.UUID(0, 1) to java.util.UUID(0, 2)
+            assertTrue(PortData.oneRoom(src, far) { one }); assertFalse(PortData.oneRoom(src, far) { if (it == far) two else one })
+            assertFalse("two cards, however alike", PortData.oneRoom(src, far) { null })
+        }
+        val both = com.directgames.stores.Offer("1", 100, 40, emptyList(), listOf(com.directgames.stores.Part("a", "A", 10, true, 5), com.directgames.stores.Part("b", "B", 20, true, 9)), listOf(com.directgames.stores.Shared(setOf("a", "b"), 6, 4)))
+        assertEquals(124L to 50L, both.disk() to both.net()); assertEquals(110L to 45L, both.disk(setOf("a")) to both.net(setOf("a")))
+        val offer = com.directgames.stores.Offer("1", 100, 40, emptyList(), listOf(com.directgames.stores.Part("a", "A", 10, true, 5), com.directgames.stores.Part("b", "B", 20, false, 9)))
+        assertEquals(110L to 45L, offer.disk() to offer.net()); assertEquals(130L to 54L, offer.disk(setOf("a", "b")) to offer.net(setOf("a", "b")))
+        assertNull(com.directgames.stores.Offer("1", 100, 100, emptyList(), emptyList()).net())
+    }
+
     @Test fun `why Android refused is said in words`() {
         assertEquals("This app does not run on this phone", PortApk.why(1, "INSTALL_FAILED_NO_MATCHING_ABIS: x"))
         assertEquals("Another maker's copy of this app is installed. Uninstall it first", PortApk.why(1, "INSTALL_FAILED_UPDATE_INCOMPATIBLE"))

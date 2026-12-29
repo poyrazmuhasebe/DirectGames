@@ -123,6 +123,10 @@ UINT direct_OpenGLInit( UINT version, const struct opengl_funcs *opengl_funcs, c
 {
     static struct opengl_driver_funcs direct_funcs;
 
+#if GE_INTERFACE
+    /* Our OpenGL (wine/opengl) is built for Android; there is none for this Wine yet. */
+    return STATUS_NOT_SUPPORTED;
+#endif
     if (version != WINE_OPENGL_DRIVER_VERSION) return STATUS_INVALID_PARAMETER;
     if (!opengl_funcs->egl_handle) return STATUS_NOT_SUPPORTED;
     funcs = opengl_funcs;

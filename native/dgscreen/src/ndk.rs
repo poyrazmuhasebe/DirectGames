@@ -172,6 +172,15 @@ impl Buffer {
     /// `b` must be a valid buffer.
     pub unsafe fn share(b: *mut c_void) -> Self { AHardwareBuffer_acquire(b); Buffer(b) }
 
+    /// A buffer for a game that cannot make its own (dglink, MAKE), with the file behind it, its row length
+    /// in bytes and whether it is laid out compressed. Such a game draws with Turnip.
+    pub fn for_game(width: u32, height: u32, format: u32) -> Option<(Self, i32, u32, bool)> {
+        use dgdriver::buffers;
+        let b = Buffer(buffers::red_first(true, false, width, height, format).or_else(|| buffers::allocate(width, height, format, false))?);
+        let (file, row, packed) = buffers::file(b.0)?;
+        Some((b, file, row, packed))
+    }
+
     /// Width, height and Android's format.
     pub fn kind(&self) -> (u32, u32, u32) {
         let mut d = BufferDesc::default();

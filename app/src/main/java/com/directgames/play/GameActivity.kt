@@ -122,7 +122,7 @@ class GameActivity : ComponentActivity() {
             setOnGenericMotionListener { _, e -> mouse(e) }
             setOnCapturedPointerListener { _, e -> captured(e); true }
         }
-        buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { relative || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { buttons.release(); menu = true }
+        buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { relative || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { pads?.release(); buttons.release(); menu = true }
         buttons.layout = Layout.of(entry.layout)
         buttons.visibility = View.GONE
         cover = ComposeView(this).apply { setContent { GameOverlay(this@GameActivity) } }
@@ -232,6 +232,12 @@ class GameActivity : ComponentActivity() {
                 ui.post { step = ""; progress = 0f }
                 entry = com.directgames.core.BattlEye.with(chosen)
             }
+            if (com.directgames.core.EasyAntiCheat.on(chosen)) {
+                com.directgames.core.EasyAntiCheat.bring(Launch.online(this)) { t, f -> ui.post { step = t; progress = f } }
+                ui.post { step = ""; progress = 0f }
+                entry = com.directgames.core.EasyAntiCheat.with(chosen)
+                slow = true
+            }
             fetch(Runner.windowsParts(entry) + extra)
             if (ending) { ui.post { finish() }; return }
             val began = System.currentTimeMillis()
@@ -250,7 +256,8 @@ class GameActivity : ComponentActivity() {
                 put("\n== What the game was handed")
                 PadTrace(::put)
             }
-            ui.post { pads = Pads(this, trace = trace).apply { connect(first = r.asksSteam) } }
+            // The buttons on the screen are there before the game is, too: some games look for a controller only once, at their start.
+            ui.post { pads = Pads(this, trace = trace, keys = PadKeys.ToGame { if (inGame) keyboard() }).apply { connect(first = r.asksSteam || buttons.layout.pad && touchButtons()) } }
             if (ending) r.stop()
             // Wine's desktop stays open when the game is gone, so the game itself is watched.
             var quiet = 0
@@ -368,7 +375,8 @@ class GameActivity : ComponentActivity() {
             exchange(s)
             if (loading && !ending && !leaving) bar?.let { l ->
                 val now = System.currentTimeMillis()
-                val there = s.games > 0 || s.windows
+                // A game with a long start shows an empty window first. One that stays may have something to say.
+                val there = s.games > 0 && (!slow || s.frames > 1) || s.windows && (!slow || now - startedAt > 120_000)
                 if (fetching || question != null) startedAt = now
                 else if (fullAt == 0L) {
                     progress = l.at(now - startedAt, there, s.built)
@@ -479,6 +487,8 @@ class GameActivity : ComponentActivity() {
     private var known = false
     private var startedAt = 0L
     private var fullAt = 0L
+    /** Easy Anti-Cheat comes before the game, and takes its time. */
+    @Volatile private var slow = false
     private var built = 0
     private var builtAt = 0L
     private var pictureAt = 0L
@@ -593,12 +603,10 @@ class GameActivity : ComponentActivity() {
     /** Something draws; on the desktop that is a game started there. */
     private var drawing = false
 
+    private fun touchButtons() = OnScreen.wanted(Handling.now.touchButtons, InputDevice.getDeviceIds().any { Pads.isPad(InputDevice.getDevice(it)) }) { hasMouse() && hasKeys() }
+
     private fun showButtons() {
-        val want = !loading && !paused && problem == null && tuner == null && (arranging || !menu && OnScreen.fits(desktop, drawing)) && when (Handling.now.touchButtons) {
-            "on" -> true
-            "off" -> false
-            else -> InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) } && !(hasMouse() && hasKeys())
-        }
+        val want = !loading && !paused && problem == null && tuner == null && (arranging || !menu && OnScreen.fits(desktop, drawing)) && touchButtons()
         if (want != (buttons.visibility == View.VISIBLE)) {
             if (!want) buttons.release()
             buttons.visibility = if (want) View.VISIBLE else View.GONE
@@ -779,7 +787,8 @@ class GameActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(focus: Boolean) {
         super.onWindowFocusChanged(focus)
-        if (focus) { window.whole(); offerClip() }
+        // What is let go from now on another window hears of.
+        if (focus) { window.whole(); offerClip() } else pads?.release()
     }
 
     // ---- input

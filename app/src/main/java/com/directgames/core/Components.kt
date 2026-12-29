@@ -62,6 +62,7 @@ object Components {
     fun chosen(type: PartType, own: String?, phoneDriver: Boolean = !Phone.current.wantsTurnip): Part? {
         val name = own ?: Settings.part(type)
         if (name == PHONE_DRIVER && type == PartType.DRIVER) return null
+        if (name == EasyAntiCheat.WINE && type == PartType.WINE) EasyAntiCheat.wine?.let { return it }
         return list(type).firstOrNull { it.name == name } ?: recommended(type, phoneDriver = phoneDriver)
     }
 

@@ -4,17 +4,24 @@ import java.io.File
 
 /**
  * What a Wine is made of. ARM Wine runs by itself and translates only the game; in it FEXCore, Box64EC
- * or Cross86 has its place. One made of PC programs runs inside Box64 (native/box64) as a whole.
+ * or Cross86 has its place. One made of PC programs runs inside Box64 (native/box64) as a whole. One made
+ * for a PC with Linux needs a small Linux around it, too, and FEX (core/EasyAntiCheat.kt).
  */
-enum class Kind(val unix: String, val windows: String) { ARM("aarch64-unix", "aarch64-windows"), X86("x86_64-unix", "x86_64-windows") }
+enum class Kind(val unix: String, val windows: String) {
+    ARM("aarch64-unix", "aarch64-windows"), X86("x86_64-unix", "x86_64-windows"), LINUX("x86_64-unix", "x86_64-windows");
+    /** Made of PC programs. */
+    val pc get() = this != ARM
+}
 
-val Part.kind get() = if (File(dir, "lib/wine/${Kind.X86.unix}").isDirectory && !File(dir, "lib/wine/${Kind.ARM.unix}").isDirectory) Kind.X86 else Kind.ARM
+val Part.kind get() = if (File(dir, EasyAntiCheat.MARK).isFile) Kind.LINUX else if (File(dir, "lib/wine/${Kind.X86.unix}").isDirectory && !File(dir, "lib/wine/${Kind.ARM.unix}").isDirectory) Kind.X86 else Kind.ARM
 val Part.unix get() = File(dir, "lib/wine/${kind.unix}")
 /** Its Windows folders with the folder of [Part.dir] their files come from. */
 val Part.folders get() = listOf("system32" to kind.windows, "syswow64" to "i386-windows")
 
-/** How to start a program of this Wine's own (wine, wineserver). */
-fun Part.program(name: String): List<String> = File(dir, "bin/$name").path.let { if (kind == Kind.X86) listOf(Box64.file.path, it) else listOf(it) }
+/** How to start a program of this Wine's own (wine, wineserver); [before]: what goes in front of it. */
+fun Part.program(name: String, before: List<String> = emptyList()): List<String> = File(dir, "bin/$name").path.let {
+    when (kind) { Kind.ARM -> before + it; Kind.X86 -> before + Box64.file.path + it; Kind.LINUX -> EasyAntiCheat.start(before, it) }
+}
 
 object Box64 {
     const val NAME = "Box64 0.4.5"

@@ -34,6 +34,9 @@
 #include "wine/gdi_driver.h"
 #include "link.h"
 
+/* Proton with GE's changes to its driver interface, as DroidDeck-Proton 11.0-19.12 (native/fexlinux). */
+#define GE_INTERFACE (WINE_GDI_DRIVER_VERSION >= 111)
+
 extern struct dg_message welcome;
 
 /* link.c */

@@ -72,7 +72,7 @@ object Report {
     /** The controllers, keyboards and mice as Android sees them. */
     fun inputs(): String = "== Input devices\n" + InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.filter { !it.isVirtual }.joinToString("\n") { d ->
         "${d.name} (%04x:%04x)%s".format(d.vendorId, d.productId, if (Pads.isPad(d)) ", controller" else "") + ", sources 0x${Integer.toHexString(d.sources)}" + (if (d.motionRanges.isEmpty()) "" else "\n    axes " + d.motionRanges.joinToString(" ") { "${it.axis}[${it.min}..${it.max}]" })
-    } + "\n\nVibration ${Handling.now.vibration} %, dead zone ${Handling.now.deadZone} %, swapped ${Handling.now.swapButtons}\n${com.directgames.play.Gyro.said()}\n"
+    } + "\n\nVibration ${Handling.now.vibration} %, dead zone ${Handling.now.deadZone} %, swapped ${Handling.now.swapButtons}\nButtons as keys: ${Handling.now.padKeys.ifEmpty { "none" }}\n${com.directgames.play.Gyro.said()}\n"
 
     fun after(c: Context, began: Long, frames: Long, why: String): String =
         "== After the game\nPlayed: ${(System.currentTimeMillis() - began) / 1000} s\nFrames: $frames\nEnd: $why\n" + heat(c) + ActivityManager.MemoryInfo().also { c.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.let { "Memory free: ${gb(it.availMem)}\n" } +

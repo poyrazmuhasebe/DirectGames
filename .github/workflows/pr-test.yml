@@ -1,0 +1,83 @@
+# An app to try for each pull request: its finished build (app.yml) with the packed parts, signed with Android's
+# public test key and named "DirectGames Test", so that it stands beside the real one with a library of its own.
+# This file always runs as it is on main. It never runs anything a pull request brings, it only packs its app.
+name: pr-test
+on:
+  workflow_run:
+    workflows: [app]
+    types: [completed]
+  # Only to clear up.
+  push: { branches: [main] }
+  schedule: [{ cron: '23 7 * * *' }]
+permissions: {}
+concurrency:
+  group: pr-builds
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { actions: read, contents: write, pull-requests: write }
+    env:
+      GH_TOKEN: '${{ github.token }}'
+      GH_REPO: '${{ github.repository }}'
+      RUN: '${{ github.event.workflow_run.id }}'
+      SHA: '${{ github.event.workflow_run.head_sha }}'
+      FROM: '${{ github.event.workflow_run.head_repository.owner.login }}'
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, persist-credentials: false }
+      - name: Which pull request
+        id: pr
+        run: |
+          # Of a fork GitHub does not say it. A newer commit has a run of its own.
+          n=$(gh pr list --state open -L 200 --json number,headRefOid,headRepositoryOwner --jq '[.[] | select(.headRefOid == env.SHA and .headRepositoryOwner.login == env.FROM)][0].number // empty')
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+          [ -z "$n" ] || { gh pr view "$n" --json files --jq 'any(.files[].path; startswith("wine/") or startswith("native/box64/") or startswith("native/fexlinux/"))' | sed 's/^/parts=/' >> "$GITHUB_OUTPUT"; }
+      - name: Put together
+        if: steps.pr.outputs.number
+        env: { PR: '${{ steps.pr.outputs.number }}' }
+        run: |
+          gh run download "$RUN" -n DirectGames-app-only -D "$RUNNER_TEMP/app"
+          a="$RUNNER_TEMP/app/DirectGames.apk"; test -f "$a" && test ! -L "$a"
+          read -r name sum < pack/PARTS
+          gh release download "$name" -D "$RUNNER_TEMP/base"
+          echo "$sum  $RUNNER_TEMP/base/base.json" | sha256sum -c
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1); export PATH="$tools:$PATH"
+          python3 -I pack/variant.py "$a" Test "$RUNNER_TEMP/test.apk"
+          mkdir out; sh pack/apk.sh "$RUNNER_TEMP/test.apk" "$RUNNER_TEMP/base" "out/DirectGames-PR$PR.apk"
+          aapt2 dump badging "out/DirectGames-PR$PR.apk" | grep -q "^package: name='com.directgames.prtest'"
+      - name: Hand over
+        if: steps.pr.outputs.number
+        env: { PR: '${{ steps.pr.outputs.number }}', PARTS: '${{ steps.pr.outputs.parts }}' }
+        run: |
+          gh release view pr-builds >/dev/null 2>&1 || gh release create pr-builds --prerelease --target main --title "Test builds of pull requests" --notes "Made by themselves from suggestions that nobody has checked yet. Each installs beside DirectGames as \"DirectGames Test\" with an empty library of its own. For the app itself see the newest release."
+          gh release upload pr-builds "out/DirectGames-PR$PR.apk" --clobber
+          {
+            echo "<!-- test build -->"
+            echo "**Test build:** [DirectGames-PR$PR.apk](https://github.com/$GH_REPO/releases/download/pr-builds/DirectGames-PR$PR.apk) of \`${SHA:0:8}\`, all tests passed."
+            echo
+            echo "It installs beside DirectGames as \"DirectGames Test\" with an empty library of its own; your games and saves in the normal app are left alone. A test build of another pull request takes its place."
+            [ "$PARTS" != true ] || { echo; echo "Changes to Wine or the translators are **not** in it: those parts are built apart."; }
+            echo
+            echo "SHA-256: \`$(sha256sum "out/DirectGames-PR$PR.apk" | cut -d' ' -f1)\`"
+          } > note.md
+          old=$(gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- test build -->"))) | .id' | head -1)
+          if [ -n "$old" ]; then gh api -X PATCH "repos/$GH_REPO/issues/comments/$old" -F body=@note.md >/dev/null; else gh pr comment "$PR" --body-file note.md; fi
+
+  # Builds of pull requests that are closed or merged go.
+  clear:
+    if: github.event_name != 'workflow_run'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: write, pull-requests: read }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - run: |
+          open=$(gh pr list --state open -L 200 --json number --jq '.[].number')
+          gh release view pr-builds --json assets --jq '.assets[].name' 2>/dev/null | while read -r f; do
+            n=${f#DirectGames-PR}; n=${n%.apk}
+            grep -qx "$n" <<< "$open" || gh release delete-asset pr-builds "$f" --yes
+          done

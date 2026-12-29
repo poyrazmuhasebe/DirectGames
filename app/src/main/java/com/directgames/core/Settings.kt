@@ -103,6 +103,10 @@ object Settings {
     var padAsKeys: String
         get() = data.optString("padAsKeys").ifEmpty { "auto" }
         set(v) = set("padAsKeys", v)
+    /** What a controller's buttons do instead of their own work (play/PadMap.kt); empty = nothing else. */
+    var padKeys: String
+        get() = data.optString("padKeys")
+        set(v) = set("padKeys", v.ifEmpty { null })
     var vibration: Int
         get() = data.optInt("vibration", 100)
         set(v) = set("vibration", v)

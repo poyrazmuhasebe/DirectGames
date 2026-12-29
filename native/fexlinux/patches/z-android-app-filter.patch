@@ -1,0 +1,187 @@
+Android's filter of system calls: apps get SIGSYS for the ones their C library does not need. They are answered (Source/Common/AppFilter.h) in FEX and FEXServer, before any thread is known to FEX, never masked, and kept from an emulated tracer.
+
+diff --git a/Source/Common/AppFilter.h b/Source/Common/AppFilter.h
+new file mode 100644
+index 0000000..85984e6
+--- /dev/null
++++ b/Source/Common/AppFilter.h
+@@ -0,0 +1,56 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++// Android lets apps make only the system calls its own C library needs; any other one arrives as SIGSYS. Newer calls,
++// or ones that a program asks for but can do without, are answered as a kernel would that does not have them. accept()
++// is one of the forbidden, accept4() is not.
++#include <cerrno>
++#include <csignal>
++#include <cstdint>
++#include <linux/audit.h>
++#include <sys/syscall.h>
++#include <ucontext.h>
++#include <unistd.h>
++
++namespace FEX::AppFilter {
++// Whether the kernel's filter sent it for a call of this program itself. A guest's own filter, which FEX emulates, names x86.
++inline bool IsAndroids(const siginfo_t& Info) {
++  constexpr int FromFilter = 1; // SYS_SECCOMP
++  return Info.si_signo == SIGSYS && Info.si_code == FromFilter && Info.si_arch == AUDIT_ARCH_AARCH64;
++}
++
++inline bool Answer(int Signal, siginfo_t* Info, void* UContext) {
++#ifdef __aarch64__
++  if (Signal != SIGSYS || !IsAndroids(*Info)) {
++    return false;
++  }
++  auto& Host = static_cast<ucontext_t*>(UContext)->uc_mcontext;
++  if (Info->si_syscall == SYS_accept) {
++    const int Error = errno;
++    const long Result = ::syscall(SYS_accept4, Host.regs[0], Host.regs[1], Host.regs[2], 0);
++    Host.regs[0] = Result < 0 ? -errno : Result;
++    errno = Error;
++    return true;
++  }
++  Host.regs[0] = -ENOSYS;
++  return true;
++#else
++  return false;
++#endif
++}
++
++inline void Install() {
++  struct sigaction Action {};
++  Action.sa_sigaction = [](int Signal, siginfo_t* Info, void* UContext) {
++    if (!Answer(Signal, Info, UContext)) {
++      ::signal(Signal, SIG_DFL);
++      ::raise(Signal);
++    }
++  };
++  Action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
++  ::sigaction(SIGSYS, &Action, nullptr);
++  sigset_t Set;
++  sigemptyset(&Set);
++  sigaddset(&Set, SIGSYS);
++  ::sigprocmask(SIG_UNBLOCK, &Set, nullptr);
++}
++} // namespace FEX::AppFilter
+diff --git a/Source/Common/AsyncNet.h b/Source/Common/AsyncNet.h
+index 2f92767..f455805 100644
+--- a/Source/Common/AsyncNet.h
++++ b/Source/Common/AsyncNet.h
+@@ -259,7 +259,7 @@ struct tcp_acceptor {
+         socklen_t AddrSize {};
+         int NewFD;
+         do {
+-          NewFD = ::accept(ServerFD, reinterpret_cast<sockaddr*>(&Addr), &AddrSize);
++          NewFD = ::accept4(ServerFD, reinterpret_cast<sockaddr*>(&Addr), &AddrSize, 0);
+         } while (NewFD < 0 && (errno == EINTR || errno == EAGAIN));
+         if (NewFD < 0) {
+           return OnAccept(error::generic_errno, std::nullopt);
+diff --git a/Source/Tools/FEXInterpreter/FEXInterpreter.cpp b/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
+index 26b8186..558422b 100644
+--- a/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
++++ b/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
+@@ -6,6 +6,7 @@ desc: Glues the ELF loader, FEXCore and LinuxSyscalls to launch an elf under fex
+ $end_info$
+ */
+ 
++#include "Common/AppFilter.h"
+ #include "Common/ArgumentLoader.h"
+ #include "Common/FEXServerClient.h"
+ #include "Common/Config.h"
+@@ -390,6 +391,7 @@ static int StealFEXFDFromEnv(const char* Env) {
+ }
+ 
+ int main(int argc, char** argv, char** const envp) {
++  FEX::AppFilter::Install();
+   auto SBRKPointer = FEX::SBRKAllocations::DisableSBRKAllocations();
+   FEXCore::Allocator::GLIBCScopedFault GLIBFaultScope;
+ 
+diff --git a/Source/Tools/FEXServer/Main.cpp b/Source/Tools/FEXServer/Main.cpp
+index 86345a6..95d93d4 100644
+--- a/Source/Tools/FEXServer/Main.cpp
++++ b/Source/Tools/FEXServer/Main.cpp
+@@ -5,6 +5,7 @@
+ #include "PortabilityInfo.h"
+ #include "ProcessPipe.h"
+ #include "SquashFS.h"
++#include "Common/AppFilter.h"
+ #include "Common/ArgumentLoader.h"
+ #include "Common/Config.h"
+ #include "Common/FEXServerClient.h"
+@@ -122,6 +123,7 @@ static void DeparentSelf() {
+ } // namespace
+ 
+ int main(int argc, char** argv, char** const envp) {
++  FEX::AppFilter::Install();
+   auto Options = FEXServer::Config::Load(argc, argv);
+ 
+   SetupSignals();
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index 6c850d6..113a9ca 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: MIT
+ 
++#include "Common/AppFilter.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ 
+@@ -653,6 +654,15 @@ bool FixupWaitStatus(pid_t Pid, int* Status) {
+     }
+   }
+ 
++  // Android's answer to a forbidden system call is FEX's own business, not the tracer's.
++  if ((St >> 16) == 0 && WSTOPSIG(St) == SIGSYS && IsFexTracee(Pid)) {
++    siginfo_t Info {};
++    if (HostPtrace(PTRACE_GETSIGINFO, Pid, nullptr, &Info) == 0 && AppFilter::IsAndroids(Info)) {
++      HostPtrace(PTRACE_CONT, Pid, nullptr, reinterpret_cast<void*>(static_cast<uintptr_t>(SIGSYS)));
++      return true;
++    }
++  }
++
+   if ((St >> 16) == 0 && WSTOPSIG(St) == SIGPROF && IsFexTracee(Pid)) {
+     HostPtrace(PTRACE_CONT, Pid, nullptr, nullptr);
+     return true;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+index ababed9..caecbf9 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include "LinuxSyscalls/SignalDelegator.h"
++#include "Common/AppFilter.h"
+ #include "LinuxSyscalls/GuestHighMemory.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+@@ -61,6 +62,10 @@ static FEX::HLE::ThreadStateObject* GetThreadFromAltStack(const stack_t& alt_sta
+ }
+ 
+ static void SignalHandlerThunk(int Signal, siginfo_t* Info, void* UContext) {
++  // Before anything else: a thread that is only starting has no alt-stack yet.
++  if (FEX::AppFilter::Answer(Signal, Info, UContext)) {
++    return;
++  }
+   ucontext_t* _context = (ucontext_t*)UContext;
+   auto ThreadObject = GetThreadFromAltStack(_context->uc_stack);
+   FEXCORE_PROFILE_ACCUMULATION(ThreadObject->Thread, AccumulatedSignalTime);
+@@ -1217,6 +1222,10 @@ SignalDelegator::SignalDelegator(FEXCore::Context::Context* _CTX, const std::str
+     },
+     true);
+ 
++  // Kept unmasked and installed whatever the guest does: Android answers forbidden system calls with it (Common/AppFilter.h).
++  RegisterFrontendHostSignalHandler(
++    SIGSYS, [](FEXCore::Core::InternalThreadState*, int, void*, void*) -> bool { return false; }, true);
++
+   const auto PauseHandler = [](FEXCore::Core::InternalThreadState* Thread, int Signal, void* info, void* ucontext) -> bool {
+     return FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread)->SignalInfo.Delegator->HandleSignalPause(Thread, Signal, info, ucontext);
+   };
+@@ -1586,7 +1595,7 @@ uint64_t SignalDelegator::GuestSigSuspend(FEX::HLE::ThreadStateObject* Thread, u
+   sigemptyset(&HostSet);
+ 
+   for (int32_t i = 0; i < MAX_SIGNALS; ++i) {
+-    if (*set & (1ULL << i)) {
++    if (*set & (1ULL << i) && i + 1 != SIGSYS) {
+       sigaddset(&HostSet, i + 1);
+     }
+   }
