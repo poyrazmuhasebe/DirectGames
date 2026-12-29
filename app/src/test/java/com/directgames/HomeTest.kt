@@ -15,6 +15,7 @@ import com.directgames.stores.*
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -769,6 +770,35 @@ val main = Thread.getAllStackTraces().keys.first { it.name.startsWith("SDK") }
             rule.onAllNodesWithText("ZIP file").onFirst().performClick(); settle(); shot("sizes-port-zip")
             rule.waitUntil(8_000) { rule.onAllNodesWithText("On disk: about 15 MB", substring = true).fetchSemanticsNodes().isNotEmpty() }
         } finally { ports.load = was; ports.list = emptyList(); ports.found = emptyMap(); ports.installed = emptyMap(); dir.deleteRecursively() }
+    }
+
+    @Test fun `old consoles stand on a shelf when the user wants it`() {
+        val dir = File("build/games/roms").absoluteFile.apply { deleteRecursively(); mkdirs() }
+        try {
+            for ((c, names) in listOf("nds" to listOf("Mario Kart DS", "Tetris DS"), "nes" to listOf("Contra"), "gamecube" to listOf("Metroid Prime"), "ps2" to listOf("Okami"))) for (n in names)
+                File(dir, "$c/$n.${mapOf("nds" to "nds", "nes" to "nes", "gamecube" to "rvz", "ps2" to "iso")[c]}").apply { parentFile!!.mkdirs(); writeText(n) }
+            com.directgames.retro.RetroGames.add(dir); com.directgames.retro.RetroGames.look()
+            rule.onAllNodesWithText("Retro").onFirst().performClick(); comes("Nintendo DS"); settle(); shot("retro-page")
+            rule.onAllNodesWithText("Open").assertCountEquals(0)
+            rule.onNodeWithContentDescription("Layout").performClick(); comes("Open"); settle(); shot("retro-shelf")
+            assertTrue(Settings.retroShelf)
+            rule.onNodeWithText("Sony  ·  2000  ·  1 game").assertIsDisplayed()
+            for (t in listOf("Open", "Settings")) fits(t)
+            // A touch brings one to the front, the next one opens it.
+            rule.onNodeWithTag("consoles").performScrollToNode(hasText("Nintendo DS")); rule.waitForIdle()
+            rule.onAllNodesWithText("Nintendo DS").onLast().performClick(); rule.waitForIdle(); settle(); shot("retro-shelf-ds")
+            rule.onNodeWithText("Nintendo  ·  2004  ·  2 games").assertIsDisplayed()
+            rule.onAllNodesWithText("Tetris DS").assertCountEquals(0)
+            // A picture of the user's own.
+            val own = File(dir, "own.png"); art(own, 1280, 720, 0xFFB91C1C.toInt(), 0xFFF59E0B.toInt())
+            assertTrue(com.directgames.retro.RetroArt.own("nds", com.directgames.core.Slot.BACKGROUND, own)); settle(); shot("retro-shelf-own")
+            assertTrue(com.directgames.retro.RetroArt.own("nds", com.directgames.core.Slot.BACKGROUND, null)); assertFalse(com.directgames.retro.RetroArt.own("nds", com.directgames.core.Slot.BACKGROUND).exists())
+            rule.onAllNodesWithText("Nintendo DS").onLast().performTouchInput { longClick() }; rule.waitForIdle()
+            rule.onNodeWithText("Art").performClick(); rule.waitForIdle(); rule.onNodeWithText("Background").assertExists(); shot("retro-art"); press(android.view.KeyEvent.KEYCODE_BACK)
+            rule.onNodeWithText("Open").performClick(); comes("Tetris DS")
+            press(android.view.KeyEvent.KEYCODE_BACK); comes("Open")
+            rule.onNodeWithContentDescription("Layout").performClick(); rule.waitForIdle(); rule.onAllNodesWithText("Open").assertCountEquals(0); assertFalse(Settings.retroShelf)
+        } finally { Settings.retroShelf = false; com.directgames.retro.RetroGames.folders.forEach { com.directgames.retro.RetroGames.remove(it) }; dir.deleteRecursively() }
     }
 
     @Test fun `a game that is not installed opens its page`() {

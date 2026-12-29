@@ -285,14 +285,17 @@ object Ports {
         done(key(port, need), target.path)
     }
 
+    /** How [copy] goes about it. What it has brought to [target] is noted, for when it goes on after a stop. */
+    fun plan(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape, named: List<String>, move: Boolean) =
+        PortData.plan(port, need, source, target, shape, named, File(Paths.files, "ports/copies/%08x.json".format(target.path.hashCode())), move)
+
     /** Copies [source], or only [named] of it. [move]: out of there instead; a game of the library is then taken out, its saves stay as a backup. */
     fun copy(port: PortCatalog.Port, need: PortCatalog.DataNeed?, source: File, target: File, shape: PortData.Shape, named: List<String>, move: Boolean) = add(port, Kind.FILES, files(port)) { j ->
-        val record = File(Paths.files, "ports/copies/%08x.json".format(target.path.hashCode()))
-        val plan = PortData.plan(port, need, source, target, shape, named, record, move)
+        val plan = plan(port, need, source, target, shape, named, move)
         val game = if (move && plan.only.isEmpty()) Library.load().firstOrNull { it.exe.startsWith(source.path + "/") } else null
         if (Downloads.items.any { it.folder == source }) throw IOException("The game is being loaded")
         j.says = "Checking files"
-        val room = PortData.needs(plan, PortData.files(plan) { !j.stop }) { !j.stop }
+        val room = PortData.needs(plan, PortData.files(plan) { !j.stop }, go = { !j.stop })
         if (room > 0 && Downloads.free(target) <= room) throw IOException("Not enough space")
         j.check(); j.says = null
         if (shape == PortData.Shape.ZIP) begin(plan.zipFile, plan.zipFile.parentFile!!) else begin(target)

@@ -273,6 +273,11 @@ object Settings {
     fun gameLayout(wide: Boolean) = GameLayout.of(data.optString(if (wide) "gamesWide" else "gamesTall"))
     fun setGameLayout(wide: Boolean, v: GameLayout) = set(if (wide) "gamesWide" else "gamesTall", v.name.takeIf { v != GameLayout.SHELF })
 
+    /** Old consoles on a shelf, the chosen one large behind it, instead of a page full of them. */
+    var retroShelf: Boolean
+        get() = data.optBoolean("retroShelf")
+        set(v) = set("retroShelf", if (v) true else null)
+
     /** Whether a layout shows its bar of letters. */
     fun letters(l: GameLayout) = l.letters && data.optBoolean("letters${l.name}", true)
     fun setLetters(l: GameLayout, v: Boolean) = set("letters${l.name}", if (v) null else false)

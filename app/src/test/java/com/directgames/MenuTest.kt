@@ -259,6 +259,21 @@ class MenuTest {
         assertTrue(com.directgames.play.Layout.of(null).pad)
     }
 
+    @Test fun `logs of old consoles lie by console and game`() {
+        com.directgames.core.Paths.init(ApplicationProvider.getApplicationContext<android.app.Application>().apply { applicationInfo.nativeLibraryDir = "/tmp" })
+        val Settings = com.directgames.core.Settings; val Logs = com.directgames.core.Logs
+        val was = Settings.logPlace; val at = java.nio.file.Files.createTempDirectory("logs-here").toFile(); Settings.logPlace = at.path
+        try {
+            fun put(path: String, start: String) = File(Logs.root, "$path/current/info.txt").apply { parentFile!!.mkdirs(); writeText("== App\n\n== Start\n$start\nEngine: x\n") }
+            put("Okami", "PlayStation 2"); put("Portal 2", "DirectGames 0.8.1"); File(Logs.root, "Okami/2026-12-29_07-00-00").mkdirs()
+            Logs.sort(setOf("PlayStation 2", "NES")); Logs.sort(setOf("PlayStation 2", "NES"))
+            assertTrue(File(Logs.root, "Retro/PlayStation 2/Okami/current/info.txt").isFile); assertTrue(File(Logs.root, "Retro/PlayStation 2/Okami/2026-12-29_07-00-00").isDirectory)
+            assertTrue(!File(Logs.root, "Okami").exists()); assertTrue(File(Logs.root, "Portal 2/current/info.txt").isFile)
+            assertEquals(File(Logs.root, "Retro/PlayStation 2/Okami"), Logs.of("Okami", "x", "PlayStation 2")); assertEquals(null, Logs.of("Okami", "x"))
+            assertEquals(setOf("Okami", "Portal 2"), Logs.games().map { it.name }.toSet())
+        } finally { Settings.logPlace = was; at.deleteRecursively() }
+    }
+
     /** For all games and for one alone; seen in the line, and still there when read again. */
     @Test fun `the opacity of the buttons stays as chosen`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
@@ -308,6 +323,16 @@ class MenuTest {
         assertEquals("", com.directgames.core.Handling.of(library.load().first { it.id == game.id }).padKeys)
         assertEquals("the others keep theirs", left, settings.padKeys)
         settings.padKeys = ""
+    }
+
+    @Test fun `buttons as keys are offered only where there are keys`() {
+        com.directgames.core.Paths.init(ApplicationProvider.getApplicationContext<android.app.Application>().apply { applicationInfo.nativeLibraryDir = "/tmp" })
+        val how = com.directgames.core.Handling.app
+        var keys by mutableStateOf(true)
+        open { ControlLines(how, null, true, 0, {}, {}, {}, keys = keys) {} }
+        rule.onAllNodesWithText("Buttons as keys").assertCountEquals(1)
+        keys = false; rule.waitForIdle()
+        rule.onAllNodesWithText("Buttons as keys").assertCountEquals(0); rule.onAllNodesWithText("Swap A/B and X/Y").assertCountEquals(1)
     }
 
     @Test fun `a picture size of one's own`() {

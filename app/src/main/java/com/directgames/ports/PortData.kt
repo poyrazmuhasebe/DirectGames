@@ -218,10 +218,10 @@ object PortData {
     fun oneRoom(a: File, b: File, storage: (File) -> java.util.UUID? = com.directgames.stores.Downloads::storage): Boolean =
         oneVolume(a, b) || storage(a)?.let { it == storage(b) } == true
 
-    /** The free bytes that [plan] needs for [list], its files. */
-    fun needs(plan: Plan, list: List<Item>, go: () -> Boolean = { true }): Long {
+    /** The free bytes that [plan] needs for [list], its files. With [guess], what the archive will take, only a quick look is taken, for a page. */
+    fun needs(plan: Plan, list: List<Item>, guess: Long? = null, go: () -> Boolean = { true }): Long {
         // The archive of a move that broke off may be whole already.
-        if (plan.shape == Shape.ZIP) return if (plan.move && plan.zipFile.isFile && zipHolds(plan.zipFile, list, go)) 0 else spare(zipped(list, go), list.sumOf { it.size })
+        if (plan.shape == Shape.ZIP) return if (plan.move && plan.zipFile.isFile && zipHolds(plan.zipFile, list, guess == null, go)) 0 else spare(guess ?: zipped(list, go), list.sumOf { it.size })
         if (plan.move && oneVolume(plan.source, plan.target)) return 0
         // What an earlier copy has brought there already is not written again.
         val record = readRecord(plan.record)
@@ -379,12 +379,12 @@ object PortData {
         return plan.result
     }
 
-    // Whether every file is in [zip] with the same size and CRC, so the archive already holds them.
-    internal fun zipHolds(zip: File, list: List<Item>, go: () -> Boolean = { true }): Boolean = runCatching {
+    // Whether every file is in [zip] with the same size and CRC, so the archive already holds them. Without [read] size and time do (a ZIP keeps every other second).
+    internal fun zipHolds(zip: File, list: List<Item>, read: Boolean = true, go: () -> Boolean = { true }): Boolean = runCatching {
         java.util.zip.ZipFile(zip).use { z ->
             list.all { item ->
                 val entry = z.getEntry(item.rel) ?: return@all false
-                entry.size == item.size && go() && entry.crc == crc(item.file)
+                entry.size == item.size && go() && if (read) entry.crc == crc(item.file) else kotlin.math.abs(entry.time - item.file.lastModified()) <= 2000
             }
         }
     }.getOrDefault(false)

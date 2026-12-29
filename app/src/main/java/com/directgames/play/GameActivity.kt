@@ -816,8 +816,12 @@ class GameActivity : ComponentActivity() {
     private var select = false
     private var start = false
 
+    /** Whether the last press of "back" began in the game. One that closed the menu ends in the game, too, and would open it again. */
+    private var backInGame = false
+
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val down = e.action == KeyEvent.ACTION_DOWN
+        if (down && e.keyCode == KeyEvent.KEYCODE_BACK) backInGame = inGame
         if (e.keyCode == KeyEvent.KEYCODE_BUTTON_SELECT) select = down
         if (e.keyCode == KeyEvent.KEYCODE_BUTTON_START) start = down
         if (inGame && select && start) {
@@ -863,7 +867,7 @@ class GameActivity : ComponentActivity() {
             KeyEvent.KEYCODE_BACK -> {
                 // Some mice send "back" for their second button.
                 if (e.source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE) return true
-                if (e.action == KeyEvent.ACTION_UP) { pads?.release(); menu = true }
+                if (!down && backInGame) { pads?.release(); menu = true }
                 return true
             }
         }

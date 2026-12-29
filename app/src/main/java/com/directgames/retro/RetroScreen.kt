@@ -184,18 +184,18 @@ class RetroScreen : ComponentActivity() {
             val file = RetroEngines.prepare(g)
             if (leaving) { ui.post { finish() }; return }
             val e = entry ?: return
-            val run = Logs.begin(this, e, "${g.system.title}\nEngine: ${core.title} (${core.id})\nFile: ${g.file}\nSettings: ${chosen()}\n")
+            Logs.sort(Consoles.all.map { it.title }.toSet())
+            val run = Logs.begin(this, e, "${g.system.title}\nEngine: ${core.title} (${core.id})\nFile: ${g.file}\nSettings: ${chosen()}\n" + about(g, file), g.system.title)
             log = run
             Paths.run.mkdirs(); running.writeText(g.name)
             began = System.currentTimeMillis(); RetroGames.played(g.id)
             Retro.load()
             run.dir?.let { d -> Retro.log(File(d, "engine.log").path); Screen.log(File(d, "screen.log").path) }
             val set = chosen()
-            // A look of the driver's own is only of use to an engine that draws with Vulkan.
-            val driver = Components.chosen(PartType.DRIVER, RetroGames.value(g.console, "driver"))?.takeIf { RetroGames.value(g.console, "driver") != null }?.let { Components.driverFile(it.dir)?.path }.orEmpty()
+            val driver = RetroGames.driver(g.system, core)?.let { Components.driverFile(it.dir)?.path }.orEmpty()
             alive = true
             ui.post { surface?.let { s -> thread { waitRunning(); route(true) } } ?: thread { waitRunning(); route(true) } }
-            why = Retro.run(RetroEngines.file(core).path, file.path, RetroGames.system.path, RetroGames.saves(g.console).path, g.plain, set.entries.joinToString("\n") { "${it.key}\t${it.value}" }, driver, core.draws, Retro.language(Words.language), RetroGames.value(g.console, "latency")?.toIntOrNull() ?: 64, device(0))
+            why = Retro.run(RetroEngines.file(core).path, file.path, RetroGames.system.path, RetroGames.saves(g.console).path, g.plain, set.entries.joinToString("\n") { "${it.key}\t${it.value}" }, driver, if (driver.isEmpty()) core.draws else 2, Retro.language(Words.language), RetroGames.value(g.console, "latency")?.toIntOrNull() ?: 64, device(0))
         } catch (t: Throwable) {
             android.util.Log.e("DirectGames", "retro", t)
             why = (t as? IOException)?.message ?: "The game did not start"
@@ -234,7 +234,23 @@ class RetroScreen : ComponentActivity() {
         }
     }
 
-    fun shareLogs() { val d = log?.dir?.parentFile ?: return; thread { runCatching { Logs.pack(this, d) }.onSuccess { f -> ui.post { Logs.share(this, f) } } } }
+    fun shareLogs() {
+        val l = log ?: return; val d = l.dir ?: return
+        thread {
+            if (alive) Logs.soFar(l)
+            runCatching { Logs.pack(this, d.parentFile!!) }.onSuccess { f -> ui.post { Logs.share(this, f) } }.onFailure { android.util.Log.w("DirectGames", "share", it); ui.post { tell("That did not work") } }
+            if (alive) Retro.log(File(d, "engine.log").path)
+        }
+    }
+
+    /** What a black screen most often comes from: a file that is not whole, a console file that is missing or another one, an old engine. */
+    private fun about(g: RetroGame, file: File): String = runCatching {
+        val e = RetroEngines.file(core)
+        "What the engine gets: ${file.name}, ${file.length()} bytes" + (if (g.discs.size > 1) ", ${g.discs.size} discs: " + g.discs.joinToString { File(it).let { d -> "${d.name} ${d.length()}" } } else "") + "\n" +
+            "Engine file: ${e.length()} bytes, ${java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(RetroEngines.date(core)))}\n" +
+            "Graphics driver: ${RetroGames.driver(g.system, core)?.name ?: Components.PHONE_DRIVER}\n" +
+            "BIOS: " + (if (g.system.bios.isEmpty()) "this console needs none" else g.system.bios.joinToString { b -> RetroGames.at(b)?.let { "${it.name} (${it.length()} bytes)" } ?: (b.name.substringAfterLast('/') + if (b.needed) " MISSING" else " not there, not needed") }) + "\n"
+    }.getOrElse { "" }
 
     // ---- what is done with the picture (as in play/MacScreen.kt)
 

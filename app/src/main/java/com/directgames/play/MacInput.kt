@@ -73,7 +73,7 @@ class MacInput(private val size: () -> Pair<Int, Int>, private val points: Pair<
 }
 
 /** The controller of a Mac game. The Mac knows one; a game that does not listen to it gets a mouse and keys instead. */
-class MacPad(private val input: Inputs.Taker, private val later: (Runnable, Long) -> Unit) : Pads.Way {
+class MacPad(private val input: Inputs.Taker, private val moved: () -> Unit = {}, private val later: (Runnable, Long) -> Unit) : Pads.Way {
     companion object {
         /** Our buttons (Pads.key) by the numbers the Mac side gives them. */
         private val BUTTONS = intArrayOf(0, 1, 2, 3, 4, 5, 13, 12, 6, 7)
@@ -132,7 +132,7 @@ class MacPad(private val input: Inputs.Taker, private val later: (Runnable, Long
             if (x == 0f && y == 0f || plain) { running = false; return }
             // Slowly near the middle, fast at the edge.
             val far = kotlin.math.hypot(x, y)
-            input.pointer(Screen.MOVE, x * far * PACE, y * far * PACE, 0)
+            moved(); input.pointer(Screen.MOVE, x * far * PACE, y * far * PACE, 0)
             later(this, 8)
         }
     }

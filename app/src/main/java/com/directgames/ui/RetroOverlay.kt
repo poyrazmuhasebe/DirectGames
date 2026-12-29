@@ -113,6 +113,7 @@ private fun BoxScope.Menu(a: RetroScreen) {
                                 Line("Cheats", if (a.cheatsNow.isEmpty()) "Off" else "On") { cheats = true }
                                 Pick("Volume", percents(0, 25, 50, 75, 100, off = true), a.volumeNow) { a.volume(it); version++ }
                                 Line("Restart the console") { a.reset() }
+                                if (a.logged) Line("Share log") { a.shareLogs() }
                                 Line("Quit game", warn = true) { a.quit() }
                             }
                             1 -> {
@@ -122,7 +123,7 @@ private fun BoxScope.Menu(a: RetroScreen) {
                             }
                             2 -> {
                                 RetroPadLines(game.system, a.about, { a.device(it) }, { keys = true }, { n, v -> a.value(n, v); version++ }) { port, id -> a.device(port, id); version++ }
-                                ControlLines(Handling.now, a.layout, true, version, { version++ }, { a.redrawButtons() }, { a.editLayout() }) { a.layout(it) }
+                                ControlLines(Handling.now, a.layout, true, version, { version++ }, { a.redrawButtons() }, { a.editLayout() }, keys = false) { a.layout(it) }
                             }
                             3 -> {
                                 ForPick(a)

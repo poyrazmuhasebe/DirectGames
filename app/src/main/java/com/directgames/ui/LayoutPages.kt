@@ -47,16 +47,16 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-/** Everything about playing by touch and with a controller; in a [game] its layout may be its own. [version] redraws what is no state. */
+/** Everything about playing by touch and with a controller; in a [game] its layout may be its own. [version] redraws what is no state. [keys]: a controller's buttons can be keys there. */
 @Composable
-fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, changed: () -> Unit, redraw: () -> Unit, onEdit: () -> Unit, onMeasure: (() -> Unit)? = null, onPick: (String?) -> Unit) = version.let {
+fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, changed: () -> Unit, redraw: () -> Unit, onEdit: () -> Unit, onMeasure: (() -> Unit)? = null, keys: Boolean = true, onPick: (String?) -> Unit) = version.let {
     ShownPick(how, changed)
     LayoutLines(layout, game, onEdit) { onPick(it); changed() }
     LooksPicks(how, changed, redraw)
     Pick("Touch", listOf(Option("Direct", false), Option("Touchpad", true)), how.touchpad) { how.touchpad = it; changed() }
     Line("Keyboard in text boxes", onOff(how.autoKeyboard)) { how.autoKeyboard = !how.autoKeyboard; changed() }
     Pick("Pointer speed", percents(60, 90, 120, 160, 200), how.pointerSpeed) { how.pointerSpeed = it; changed() }
-    RealPadLines(how, true, changed, onMeasure)
+    RealPadLines(how, true, changed, onMeasure, keys)
 }
 
 @Composable
@@ -70,13 +70,13 @@ internal fun LooksPicks(how: Handling, changed: () -> Unit, redraw: () -> Unit) 
 }
 
 @Composable
-private fun RealPadLines(how: Handling, mouse: Boolean, changed: () -> Unit, onMeasure: (() -> Unit)? = null) {
+private fun RealPadLines(how: Handling, mouse: Boolean, changed: () -> Unit, onMeasure: (() -> Unit)? = null, keys: Boolean = mouse) {
     Pick("Vibration", percents(0, 50, 75, 100, off = true), how.vibration) { how.vibration = it; changed() }
     Pick("Stick dead zone", percents(0, 5, 10, 15, 20, off = true), how.deadZone) { how.deadZone = it; changed() }
     GyroLines(how, mouse, changed, onMeasure)
     Line("Swap A/B and X/Y", onOff(how.swapButtons)) { how.swapButtons = !how.swapButtons; changed() }
-    // A stream has no keyboard.
-    if (mouse) PadKeysLine(how, changed)
+    // A stream has no keyboard, and an old console none either.
+    if (keys) PadKeysLine(how, changed)
 }
 
 /** 150 = "1.5x". */

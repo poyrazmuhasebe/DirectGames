@@ -67,13 +67,13 @@ internal fun <T : Any> looked(vararg keys: Any?, look: () -> T): T? {
 internal fun room(net: Long?, disk: Long, free: Long?, about: Boolean = false, need: Long = disk, back: Long = 0): String = listOfNotNull(
     net?.let { Words.of("Download: {}", Words.of(size(it))) },
     Words.of("On disk: {}", Words.of(size(disk)).let { if (about) Words.of("about {}", it) else it }),
-    free?.let { if (it > need) Words.of("{} free afterwards", Words.of(size(it - disk + back))) else Words.of("Not enough space") },
+    free?.let { if (need == 0L || it > need) Words.of("{} free afterwards", Words.of(size(it - disk + back))) else Words.of("Not enough space") },
 ).joinToString(" · ")
 
 @Composable
 internal fun Room(net: Long?, disk: Long, free: Long?, about: Boolean = false, need: Long = disk, back: Long = 0) = Text(
     room(net, disk, free, about, need, back), Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
-    color = if (free != null && free <= need) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+    color = if (free != null && need > 0 && free <= need) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
 )
 
 /** The signs on a cover: the store, SD for a game on a card, and at the other end a cloud for one that can be streamed. */

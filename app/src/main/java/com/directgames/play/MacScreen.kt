@@ -148,7 +148,7 @@ class MacScreen : ComponentActivity() {
         arrow = Arrow(this)
         input = MacInput({ view.width to view.height }, points) { x, y -> arrow.at(view.x + x * view.width, view.y + y * view.height) }
         Inputs.taker = input
-        pad = MacPad(input) { r, ms -> ui.postDelayed(r, ms) }
+        pad = MacPad(input, { arrow.used = true }) { r, ms -> ui.postDelayed(r, ms) }
         buttons = OnScreen(this, { s -> if (inGame && buttons.layout.pad) pads?.screen(s) }, finger, { locked || Handling.now.touchpad || !buttons.layout.pad }, { keyboard() }) { open() }
         buttons.layout = Layout.of(entry.layout)
         buttons.visibility = View.GONE
@@ -233,7 +233,7 @@ class MacScreen : ComponentActivity() {
                 intent.getStringArrayExtra("args")?.takeIf { it.isNotEmpty() }?.let { e.nativeSetStoreArgs(it) }
                 e.nativeSetPlayerArgs(Runner.split(entry.arguments).toTypedArray())
                 e.nativeSetUserEnv(Runner.variables(entry.variables).map { "${it.key}=${it.value}" }.toTypedArray())
-                ui.post { pads = Pads(this, pad, keys = PadKeys.ToGame { if (inGame) keyboard() }).apply { connect() } }
+                ui.post { pads = Pads(this, pad, keys = PadKeys.ToGame({ arrow.used = true }) { if (inGame) keyboard() }).apply { connect() } }
                 val driver = Components.chosen(PartType.DRIVER, entry.parts[PartType.DRIVER])?.let { Components.driverFile(it.dir) }
                 val data = Mac.data(entry).apply { mkdirs() }
                 val code = e.nativeRunGame(
@@ -436,7 +436,7 @@ class MacScreen : ComponentActivity() {
         if (l != label) { label = l; hud.engine(l) }
         arrow.visibility = if (inGame && !locked && arrow.used && !e.nativeIsCursorHidden()) View.VISIBLE else View.GONE
         showButtons()
-        pads?.gyro(inGame && front, display?.rotation ?: 0) { x, y -> input.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
+        pads?.gyro(inGame && front, display?.rotation ?: 0) { x, y -> arrow.used = true; input.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
         val hold = locked && inGame && hasMouse()
         if (hold != view.hasPointerCapture()) { if (hold) view.requestPointerCapture() else view.releasePointerCapture() }
     }

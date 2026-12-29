@@ -1446,6 +1446,10 @@ class CoreTest {
         assertEquals(emptyList<String>(), Fixes.of(game("DiRT Showdown"), t)); assertEquals(emptyList<String>(), Fixes.of(game("DiRT", "201700"), t))
         assertEquals(mapOf("OPENSSL_ia32cap" to "~0x20000000"), Fixes.variables(Fixes.of(game("Titanfall® 2"), t)))
         assertEquals(mapOf("WINEDLLOVERRIDES" to "ddraw=n,b"), Fixes.variables(Fixes.of(game("Arcanum"), t)))
+        // The same game under GOG's longer names: from the list, or by the number the art finder found.
+        assertEquals(listOf("WINEDLLOVERRIDES=ddraw=n,b"), Fixes.of(game("Arcanum: Of Steamworks and Magick Obscura"), t)); assertEquals(1, t.numbers["500810"]!!.size)
+        assertEquals(listOf("cores 16"), Fixes.of(game("Far Cry® 2: Fortune's Edition").copy(steam = 19900), t))
+        assertEquals(emptyList<String>(), Fixes.of(game("Far Cry® 2: Fortune's Edition"), t)); assertEquals(emptyList<String>(), Fixes.of(game("DiRT Showdown").copy(steam = 201700), t))
         assertEquals(Sync.SERVER, Fixes.sync(Fixes.of(game("Call of Duty 2"), t)))
         assertEquals(mapOf("PROTON_LIMIT_RESOLUTIONS" to "32"), Fixes.variables(Fixes.of(game("NieR Automata"), t)))
         // Every line of the list is understood.

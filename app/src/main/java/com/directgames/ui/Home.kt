@@ -192,7 +192,7 @@ fun Home(activity: MainActivity) {
             val wide = maxWidth > maxHeight
             val layout = remember(looks, wide, page) { Settings.gameLayout(wide) }
             val plays = !adding && options == null && details == null && installing == null && !loading && starting == null && guarded == null && !layouts
-            if (page == 0) Scene(front, wide, plays, layout) else Backdrop(null)
+            if (page == 0) Scene(front, wide, plays, layout) else if (page == RETRO) RetroScene(retro, retros, wide) else Backdrop(null)
             // Sideways there is room for the tabs and the stores in one line.
             val beside = wide && maxWidth >= 880.dp
             val chips = @Composable { modifier: Modifier ->

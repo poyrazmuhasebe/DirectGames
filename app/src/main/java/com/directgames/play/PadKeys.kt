@@ -14,10 +14,10 @@ class PadKeys(private val out: Out) {
         fun move(x: Int, y: Int)
     }
 
-    /** To the game that is played; [type] calls the phone's keyboard, on the main thread. */
-    class ToGame(private val type: () -> Unit) : Out {
+    /** To the game that is played; [moved] hears that the pointer moves, [type] calls the phone's keyboard, both on the main thread. */
+    class ToGame(private val moved: () -> Unit = {}, private val type: () -> Unit) : Out {
         override fun press(act: Int, on: Boolean) = if (act == Act.TYPE) { if (on) type() else Unit } else Inputs.press(act, on)
-        override fun move(x: Int, y: Int) = Inputs.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0)
+        override fun move(x: Int, y: Int) { moved(); Inputs.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
     }
 
     private companion object {

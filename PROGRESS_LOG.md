@@ -2,6 +2,31 @@
 
 Versions: the owner started the count again on 2026-12-23, 9:09 PM EST. After 0.8.3 comes 0.0.1, then 0.0.2, 0.0.3 and so on, one step each time. Android's version code stays at 23 for all of them until a stable release (owner, 9:10 PM EST); it must never go below 23, or the phone refuses the update.
 
+## 2026-12-29 9:28 AM EST — Pull requests #17, #18, #19 merged (main)
+- All by poyrazmuhasebe, read line by line, Claude's review "ready", owner: yes. #17: the arrow in Mac games shows when a stick or the gyro moves the pointer, "Buttons as keys" is gone from Retro. #18: a stopped copy counts only what is missing (the leftover of #9). #19: fixes for single games also by the Steam number the art finder knows (Arcanum, Far Cry 2 from GOG).
+- Tested together with this morning's Retro work before main. Backup main-before-pr17-19. NOT device-tested.
+- Open on GitHub: issues #1, #4, #8, #13. Release 0.8.2: not yet (owner, 9:26 AM).
+
+## 2026-12-29 9:24 AM EST — Merged: all of this morning's Retro work (main)
+- feat/retro-drivers with feat/retro-shelf, feat/retro-logs, fix/back-closes-menu and fix/ps2-blending in it; owner: "works well. merge it" (Odin, build ebd16537, run 52538470232). Backup main-before-retro-drivers.
+- Retro shelf: FYZ's wish (Telegram): the chosen console large behind the page, all consoles in a row; the button "Layout" on the Retro page switches, the page of tiles stays the standard. Own cover and background for each console (Settings > Art). Drawings in 900 pixels, from the theme Systematic.
+- Retro logs lie in logs/Retro/<console>/<game>; engine.log says after 3, 10, 20 ... seconds whether the picture is black and whether there is sound; info.txt has the file, engine, driver and BIOS. Share log in the menu and in a game's options. For Andy Tran's PlayStation 2 with only sound (his log is still to come).
+- Back closed the menu of a Windows game and opened it again: proven right on the Red Magic (menu, game, menu, game).
+- For the next release: README (Retro section, table of what works, pictures of the shelf and the driver choice), release text.
+
+## 2026-12-29 9:12 AM EST — A graphics driver for every console that can use one (main)
+- Owner, 8:51 and 8:53 AM: each system should have a driver choice as PC games have: ours recommended, the phone's own, installed ones, import. Owner on PS2 with our Turnip (cdda55f4): "much better".
+- PS1 (SwanStation), PS2 (LRPS2, ARMSX2), PSP, GameCube, Wii, Dreamcast: Engine tab > Graphics driver, the same picker as for PC games (`PartPick`, `AddComponent`). Without a choice ours on Adreno 6xx and newer; with "Phone's own" the engines draw as before (OpenGL, Flycast and LRPS2 Vulkan). N64 (GLES engine) and the engines that draw on the processor have no use for a driver and show no line.
+- A driver opened as a file knows no windows. Dolphin and PPSSPP ask for a surface and a swapchain, use neither: `native/retro/vk.h` answers for it (door, deviceDoor, makeInstance, makeDevice) and takes those extensions out again before they reach the driver. PPSSPP looks everything up with dlsym before it has an instance: `helper`.
+- Bench, Odin, app's own settings: 4 PSP, 3 GameCube, 3 Wii, 4 PS1, 4 Dreamcast games at full speed with the right picture; Zelda, God of War and Crazy Taxi the same as before next to each other, lowest second GameCube 33 -> 37, PSP 44 -> 55. Saved states made with OpenGL load with it (PSP, GameCube, PS1, Dreamcast).
+
+## 2026-12-29 8:30 AM EST — PS2 pictures on Qualcomm's driver and our own driver for it (main)
+- Owner's picture (8:19 AM, Odin, Need for Speed Underground 2, 4x): blocks beside a black car. With his saved spot in the bench: the car is green with purple decals; black and blocks come with every blending accuracy above Minimum in Vulkan, right with paraLLEl-GS, OpenGL and Minimum.
+- Cause: VK_EXT_rasterization_order_attachment_access, as used by LRPS2, does not work on Qualcomm's own driver (Adreno 830, 512.800.72). `native/retro/vk.h` hides it there; the engine puts barriers in between and all levels are right. A driver the user has chosen keeps it.
+- That way is slow: owner, 8:41 AM, blending High at 4x: 24.7 a second (bench 25.8). Our own Turnip has no such fault and is fast: at that spot, 4x: High 50, Basic 60, Minimum 60, all with the right picture; Burnout 3 60. Qualcomm's with the fix: 26, 32, 50.
+- So the PS2 engine draws with our Turnip on Qualcomm phones (Core.ours; a "Graphics driver" choice in the console's Engine tab). LRPS2 asked Android's Vulkan for its functions whatever driver it was handed, and crashed with another one: `Vk::choose` opens the driver before the engine starts, `Vk::redirect` leads the engine's dlsym to it.
+- Tekken 5, San Andreas, Crash: openings right with Turnip. Not tried in the app yet. Mali: nobody to try.
+
 ## 2026-12-29 7:26 AM EST — ICU for launchers that need it (main)
 - Tester (Telegram, 0.8.1, POCO with Adreno 730): Albion Online (Steam 761890) ends before a picture, with both Wines. Log: `loader_init "icuuc.dll" failed to initialize`, c0000142. Cause: our Wine's icu.dll, icuuc.dll and icuin.dll only lead on to ICU 68, which Proton ships apart and we do not; so every program that needs ICU at its start (Qt 6 with its browser) ends at once.
 - Fix: WindowsPart.ICU, 64-bit, 9.9 MB, the Unicode Consortium's own build (sums as in DroidDeck-Proton's icu/README), packed as icu-68.2.tzst in the Nightlies release directgames-parts. Found from the files of the game, or from the log after a failed start.
