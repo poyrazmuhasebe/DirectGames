@@ -394,6 +394,7 @@ class GameActivity : ComponentActivity() {
             }
             relative = s.relative
             pads?.gyro(inGame && !away && !leaving && !ending, display?.rotation ?: 0) { x, y -> Screen.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
+            second.look(!loading && !away && !paused && !leaving && !ending && problem == null, inGame)
             // A game that turns the view with the mouse gets all of it; the menu gets it back.
             val hold = relative && inGame && hasMouse()
             if (hold != view.hasPointerCapture()) { if (hold) view.requestPointerCapture() else view.releasePointerCapture() }
@@ -880,6 +881,8 @@ class GameActivity : ComponentActivity() {
     private fun hasMouse() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.let { d -> !d.isVirtual && d.sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE } == true }
 
     private val finger = Touch(Screen::pointer, { ms, then -> ui.postDelayed(then, ms) }) { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+
+    private val second by lazy { SecondScreen(this, Screen::pointer) { pressedAt = System.currentTimeMillis() } }
 
     private fun touch(e: MotionEvent) {
         pressedAt = System.currentTimeMillis()

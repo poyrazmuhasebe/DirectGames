@@ -222,6 +222,11 @@ object Settings {
         get() = data.optBoolean("touchpad")
         set(v) = set("touchpad", v)
 
+    /** What a device's second display does while a game is played: "off", "touchpad" (play/SecondScreen.kt). */
+    var secondScreen: String
+        get() = data.optString("secondScreen", "off")
+        set(v) = set("secondScreen", v)
+
     /** Pointer speed in percent, wherever movement counts and not position. */
     var pointerSpeed: Int
         get() = data.optInt("pointerSpeed", 120)

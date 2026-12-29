@@ -54,6 +54,7 @@ fun ControlLines(how: Handling, layout: String?, game: Boolean, version: Int, ch
     LayoutLines(layout, game, onEdit) { onPick(it); changed() }
     LooksPicks(how, changed, redraw)
     Pick("Touch", listOf(Option("Direct", false), Option("Touchpad", true)), how.touchpad) { how.touchpad = it; changed() }
+    if (SecondScreen.of(LocalContext.current) != null) Pick("Second screen", listOf(Option("Off", SecondScreen.OFF), Option("Touchpad", SecondScreen.TOUCHPAD)), how.secondScreen) { how.secondScreen = it; changed() }
     Line("Keyboard in text boxes", onOff(how.autoKeyboard)) { how.autoKeyboard = !how.autoKeyboard; changed() }
     Pick("Pointer speed", percents(60, 90, 120, 160, 200), how.pointerSpeed) { how.pointerSpeed = it; changed() }
     RealPadLines(how, true, changed, onMeasure)

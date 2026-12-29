@@ -435,6 +435,7 @@ class MacScreen : ComponentActivity() {
         arrow.visibility = if (inGame && !locked && arrow.used && !e.nativeIsCursorHidden()) View.VISIBLE else View.GONE
         showButtons()
         pads?.gyro(inGame && front, display?.rotation ?: 0) { x, y -> input.pointer(Screen.MOVE, x.toFloat(), y.toFloat(), 0) }
+        second.look(!loading && !leaving && lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED), inGame)
         val hold = locked && inGame && hasMouse()
         if (hold != view.hasPointerCapture()) { if (hold) view.requestPointerCapture() else view.releasePointerCapture() }
     }
@@ -542,6 +543,8 @@ class MacScreen : ComponentActivity() {
     private fun hasMouse() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.let { d -> !d.isVirtual && d.sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE } == true }
 
     private val finger = Touch({ f, x, y, w -> if (alive) input.pointer(f, x, y, w) }, { ms, then -> ui.postDelayed(then, ms) }) { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+
+    private val second by lazy { SecondScreen(this, { f, x, y, w -> if (alive) input.pointer(f, x, y, w) }) { arrow.used = true } }
 
     private fun touch(e: MotionEvent) {
         if (!inGame) return

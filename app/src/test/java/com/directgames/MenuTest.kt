@@ -209,6 +209,23 @@ class MenuTest {
         how.gyro = "off"; how.gyroSpeed = 200; how.gyroReversed = false; how.vibration = 100
     }
 
+    @Test fun `only with two displays the second one is asked about`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        com.directgames.core.Paths.init(app.apply { applicationInfo.nativeLibraryDir = "/tmp" })
+        val how = com.directgames.core.Handling.app
+        var version by mutableIntStateOf(0)
+        open { ControlLines(how, null, true, version, { version++ }, {}, {}, {}) {} }
+        rule.onAllNodesWithText("Second screen").assertCountEquals(0)
+        val id = org.robolectric.shadows.ShadowDisplayManager.addDisplay("w400dp-h400dp-xhdpi")
+        shadowOf(app.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(id)).setFlags(android.view.Display.FLAG_PRESENTATION)
+        version++; rule.waitForIdle()
+        fun line(value: String) = rule.onNode(hasText("Second screen") and hasText(value)).assertExists("not $value")
+        line("Off"); rule.onNodeWithText("Second screen").performScrollTo().performClick(); rule.waitForIdle(); shot("second-screen")
+        rule.onNode(hasTextExactly("Touchpad") and hasClickAction()).performScrollTo().performClick(); rule.waitForIdle()
+        line("Touchpad"); assertEquals("touchpad", com.directgames.core.Settings.secondScreen)
+        com.directgames.core.Settings.secondScreen = "off"
+    }
+
     @Test fun `a direction that is held is no arrow key`() {
         com.directgames.core.Paths.init(ApplicationProvider.getApplicationContext<android.app.Application>().apply { applicationInfo.nativeLibraryDir = "/tmp" })
         val told = ArrayList<Int>()

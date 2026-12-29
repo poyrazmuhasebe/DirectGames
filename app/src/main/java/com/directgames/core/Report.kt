@@ -66,7 +66,7 @@ object Report {
         put("Picture size", g.size); put("Frame limit", g.limit); put("Refresh rate", if (g.hz == 0) "matches the game" else "${g.hz}")
         put("Vsync", GameEntry.VSYNC[g.vsync]); put("Shape", GameEntry.SHAPES[g.shape]); put("Picture", g.look)
         put("Parts of its own", g.parts.entries.joinToString { "${it.key.title}: ${it.value}" }.ifEmpty { "none" })
-        put("Buttons", "${Layout.of(g.layout).name}, shown ${Handling.now.touchButtons}, touchpad ${Handling.now.touchpad}")
+        put("Buttons", "${Layout.of(g.layout).name}, shown ${Handling.now.touchButtons}, touchpad ${Handling.now.touchpad}, second screen ${Handling.now.secondScreen}")
     }
 
     /** The controllers, keyboards and mice as Android sees them. */

@@ -54,7 +54,7 @@ object Logs {
             prune(home, KEEP - 1)
             now.mkdirs()
             File(now, INFO).writeText(Report.device(context) + Report.choices(game) + "\n== Start\n" + info)
-            runCatching { File(now, "controller.txt").writeText(Report.inputs()) }
+            runCatching { File(now, "controller.txt").writeText(Report.inputs() + com.directgames.play.SecondScreen.said(context)) }
             // Asks the phone a lot; the game does not wait for it.
             kotlin.concurrent.thread(name = "device") { runCatching { device(context, now) } }
             return Run(File(now, "wine.log"), File(now, "screen.log"), now, began)
@@ -151,7 +151,7 @@ object Logs {
     /** The app without a game: its own log, how it last ended, the phone. */
     fun packApp(context: Context): File {
         val dir = File(context.cacheDir, "app-log").apply { mkdirs(); listFiles().orEmpty().forEach { it.delete() } }
-        File(dir, INFO).writeText(Report.device(context) + "\n" + Report.inputs())
+        File(dir, INFO).writeText(Report.device(context) + "\n" + Report.inputs() + com.directgames.play.SecondScreen.said(context))
         runCatching { device(context, dir) }
         android(System.currentTimeMillis() - 24 * 3600_000L, File(dir, "android.log"))
         // Of the last time Windows was set up.

@@ -29,6 +29,9 @@ class Handling private constructor(own: Map<String, Any>?, private val keep: (Ma
     var touchpad: Boolean
         get() = get("touchpad", Settings.touchpad)
         set(v) = set("touchpad", v, Settings.touchpad) { Settings.touchpad = v }
+    var secondScreen: String
+        get() = get("secondScreen", Settings.secondScreen)
+        set(v) = set("secondScreen", v, Settings.secondScreen) { Settings.secondScreen = v }
     var autoKeyboard: Boolean
         get() = get("autoKeyboard", Settings.autoKeyboard)
         set(v) = set("autoKeyboard", v, Settings.autoKeyboard) { Settings.autoKeyboard = v }
