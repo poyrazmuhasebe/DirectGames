@@ -43,6 +43,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.directgames.core.Details
 import com.directgames.core.GameEntry
+import com.directgames.core.Mac
 import com.directgames.core.Settings
 import com.directgames.core.Words
 import com.directgames.play.whole
@@ -83,6 +84,13 @@ fun DetailsPage(game: GameEntry, owned: Owned?, acts: List<PageButton>, onClose:
         }
     }
     LaunchedEffect(game.id, game.exe) { withContext(Dispatchers.IO) { runCatching { Details.measure(game, owned) { isActive } }.getOrNull()?.let { bytes = it; net = Details.net(game) } } }
+    // What it can be installed as; of an installed one what it is, where there was a choice.
+    val versions by produceState<String?>(null, game.id, game.exe, owned?.key) {
+        value = withContext(Dispatchers.IO) { runCatching {
+            if (game.exe.isNotEmpty() && game.mac) Details.macName(if (Mac.intel(File(game.exe))) "intel" else "arm")
+            else owned?.let { Details.mac(it) }?.let { if (game.exe.isNotEmpty()) "Windows" else "Windows, " + Details.macName(it) }
+        }.onFailure { android.util.Log.w("DirectGames", "mac version", it) }.getOrNull() }
+    }
     LaunchedEffect(game.exe) { withContext(Dispatchers.IO) { room = runCatching { Details.room(context) }.getOrNull() } }
     // An installed game's pictures are the finder's and the user's business.
     LaunchedEffect(game.id) { if (game.exe.isEmpty() && game.origin != null) withContext(Shelf.few) { Shelf.fetch(game, true) } }
@@ -94,6 +102,7 @@ fun DetailsPage(game: GameEntry, owned: Owned?, acts: List<PageButton>, onClose:
     val facts = listOfNotNull(
         bytes?.let { Fact("Size", Words.of(size(it))) }, bytes?.let { net }?.let { Fact("Download", Words.of(size(it))) }, room?.let { (name, n) -> Fact("Free", Words.of(size(n)), Words.of(name)) },
         info.language?.let { Words.languages[it] }?.let { Fact("Language", it) }, info.controller?.let { Fact("Controller", Words.of(if (it == "yes") "Yes" else "Partly")) },
+        versions?.let { Fact("Version", it) },
     )
 
     Dialog(::close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) { SameSize {

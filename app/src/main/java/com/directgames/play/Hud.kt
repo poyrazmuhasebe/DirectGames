@@ -17,6 +17,7 @@ class Hud(context: Context, gpu: String, wine: String, private var place: Pair<F
     private val view: FusionHudView
     private var placed = false
     private var guest = false
+    private var wide = 0
 
     /** The game went to another screen, [guest] = not the one the HUD was placed on: there it stays wholly in sight, and its place is not kept. */
     fun again(guest: Boolean) { if (guest == this.guest) return; this.guest = guest; placed = false; view.requestLayout() }
@@ -37,8 +38,10 @@ class Hud(context: Context, gpu: String, wine: String, private var place: Pair<F
         holder.clipChildren = false
         // Only a view that is on screen has a size to place it by.
         view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (!placed && holder.width > 0 && view.width > 0) {
+            // It grows with its first numbers, so as a guest it is looked at again.
+            if ((!placed || guest && view.width != wide) && holder.width > 0 && view.width > 0) {
                 placed = true
+                wide = view.width
                 if (guest) {
                     val (x, y) = place ?: (view.x to view.y)
                     view.x = x.coerceIn(0f, maxOf(0f, holder.width - view.width.toFloat())); view.y = y.coerceIn(0f, maxOf(0f, holder.height - view.height.toFloat()))

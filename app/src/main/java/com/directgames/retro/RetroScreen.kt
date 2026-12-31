@@ -328,10 +328,14 @@ class RetroScreen : PlayScreen() {
     // ---- a console with two screens on a device with two: the upper one where the game is, the lower one beside it
 
     override val twin get() = game.console == "nds" && core.id in BOTH
+    /** Kept like the other choices here, for this game or for all of its console. */
+    override var secondOwn: String?
+        get() = RetroGames.value(game.id, "second") ?: RetroGames.value(game.console, "second")
+        set(v) = put("second", v ?: if (!whole && RetroGames.value(game.console, "second") != null) Settings.second else null)
     private var shownPage by mutableIntStateOf(-1)
     /** Its own screen comes first here; what else is chosen stays with the console. */
     override var page: Int
-        get() = if (!twin) super.page else shownPage.takeIf { it >= 0 } ?: (RetroGames.value(game.console, "page")?.toIntOrNull() ?: SecondPage.GAME).also { shownPage = it }
+        get() = if (!twin) super.page else (shownPage.takeIf { it >= 0 } ?: (RetroGames.value(game.console, "page")?.toIntOrNull() ?: SecondPage.GAME).also { shownPage = it }).takeIf { it in pages } ?: SecondPage.NUMBERS
         set(v) { if (!twin) super.page = v else { shownPage = v; RetroGames.value(game.console, "page", "$v") } }
 
     /** An attachment stands above the device and a television is no touch screen: there the upper screen goes, unless the user swaps them. */
@@ -499,6 +503,7 @@ class RetroScreen : PlayScreen() {
 
     override val gameView: View get() = view
     override fun closeMenu() = close()
+    override fun pad(s: com.directgames.play.PadState?) { if (inGame || s == null) pads?.screen(s) }
     override val busy get() = loading || leaving || problem != null || editor != null
     override val art get() = game.cover.takeIf { it.isFile }
     override fun reading() = (if (working) Screen.stats().takeIf { it.frames > 0 } else null)?.takeIf { it.made }?.let { it.shown to it.slowMs } ?: (stats[1] to stats[2])

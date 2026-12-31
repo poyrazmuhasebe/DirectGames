@@ -1,0 +1,27 @@
+diff --git a/runtime/frameworks/frameworks_invocation.inl b/runtime/frameworks/frameworks_invocation.inl
+index da17c64..be05b8f 100644
+--- a/runtime/frameworks/frameworks_invocation.inl
++++ b/runtime/frameworks/frameworks_invocation.inl
+@@ -69,6 +69,8 @@ const char* host_method_types(const char* sel) {
+     static constexpr const char* kKnown[][2] = {
+         {"backingScaleFactor", "d@:"}, {"frame", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"}, {"bounds", "{CGRect={CGPoint=dd}{CGSize=dd}}@:"},
+         {"toggleFullScreen:", "v@:@"}, {"setCollectionBehavior:", "v@:Q"}, {"collectionBehavior", "Q@:"},
++        // Unity asks this before each use, and leaves the clip mode as it is when there is no answer.
++        {"setDepthClipMode:", "v@:Q"},
+     };
+     for (const auto& k : kKnown) {
+         if (sel && std::strcmp(sel, k[0]) == 0) return k[1];
+@@ -157,8 +159,11 @@ void register_invocation(objc::ObjcClass* nsobj, loader::SymbolResolver& resolve
+         if (types && fw_msg<bool>(cls, "instancesRespondToSelector:", asked)) {
+             return objc::autorelease_object(static_cast<ObjcObject*>(new_signature(types)));
+         }
+-        MLR_LOGW(kTag, "+[%s instanceMethodSignatureForSelector:%s] -> nil: its types are not known here",
+-                 cls && cls->name ? cls->name : "?", asked ? asked : "(null)");
++        static std::atomic<int> said{0};  // a game may ask in every frame
++        if (said.fetch_add(1, std::memory_order_relaxed) < 40) {
++            MLR_LOGW(kTag, "+[%s instanceMethodSignatureForSelector:%s] -> nil: its types are not known here",
++                     cls && cls->name ? cls->name : "?", asked ? asked : "(null)");
++        }
+         return nullptr;
+     });
+ 

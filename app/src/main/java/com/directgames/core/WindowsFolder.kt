@@ -68,6 +68,18 @@ object WindowsFolder {
         Os.symlink(to.path, at.path)
     }
 
+    /**
+     * Wine's fonts, where Windows keeps them. Its own list names some without a folder, and programs that draw with
+     * DirectWrite then look here: Steam's browser went round in circles for want of the window font. What an installer brought stays.
+     */
+    internal fun fonts(dir: File, wine: Part) {
+        val here = File(dir, "drive_c/windows/Fonts").apply { mkdirs() }
+        for (f in File(wine.dir, "share/wine/fonts").listFiles().orEmpty()) File(here, f.name).toPath().let { at ->
+            if (Files.isSymbolicLink(at)) Files.delete(at) else if (Files.exists(at)) return@let
+            Files.createSymbolicLink(at, f.toPath())
+        }
+    }
+
     /** Brings [game]'s folder in line with its chosen parts, creating it when needed. */
     fun prepare(game: GameEntry, wine: Part, translator: Part, box64: Part?, dxvk: Part?, vkd3d: Part?, windowsParts: Set<WindowsPart>): File {
         makeTemplate(wine, translator)
@@ -142,6 +154,7 @@ object WindowsFolder {
             // Wine reads here what translates 64-bit programs.
             File(dir, "system.reg").let { r -> if ("\"box64ec.dll\"" in r.readText(Charsets.ISO_8859_1) != ec.isFile) Registry(r).set("Software\\Microsoft\\Wow64\\amd64", null, if (ec.isFile) "box64ec.dll" else "libarm64ecfex.dll").save() }
         }
+        fonts(dir, wine)
         drives(dir)
         // Without these Wine offers games 60 Hz only. (The first name is misleading: "Y" switches it off.)
         val registry = File(dir, "user.reg")
@@ -149,6 +162,7 @@ object WindowsFolder {
         // Windows takes two taps within half a second for a double click; with a finger that opens things by accident.
         if ("\"DoubleClickSpeed\"=\"$DOUBLE_CLICK\"" !in registry.readText()) Registry(registry).set("Control Panel\\Mouse", "DoubleClickSpeed", DOUBLE_CLICK).save()
         desktop(registry, Runner.size(game))
+        if (wine.kind == Kind.LINUX) home(registry)
         videos(game, dir, wine)
         if (WindowsPart.DOTNET in windowsParts) dotNet(dir, wine)
         if (WindowsPart.PHYSX in windowsParts) physX(File(dir, "system.reg"))
@@ -186,6 +200,18 @@ object WindowsFolder {
         if ("\n\"Default\"=\"$size\"\n" in has + "\n") return
         Registry(registry).set("Software\\Wine\\Explorer\\Desktops", "Default", size).save()
     }
+
+    /**
+     * The desktop of a program that was not told one. The starter of an anti-cheat does not pass it on, and the game
+     * then ran on Wine's hidden "Default": it was seen, but mouse and keyboard went to the one it had been started from.
+     */
+    internal fun home(registry: File) {
+        val has = registry.readText(Charsets.ISO_8859_1).substringAfter("[Software\\\\Wine\\\\Explorer]", "").substringBefore("\n[")
+        if ("\n\"Desktop\"=\"$GAMES\"\n" !in has + "\n") Registry(registry).set("Software\\Wine\\Explorer", "Desktop", GAMES).save()
+    }
+
+    /** What the desktop of a game is called (Runner.start). */
+    const val GAMES = "dg"
 
     private const val DOUBLE_CLICK = "300"
 

@@ -161,7 +161,7 @@ object Updates {
             state = if (wrong != null) State.FAILED else if (stop) State.PAUSED else State.READY
             // Android wants a service to be up before it is stopped.
             Thread.sleep(1500)
-            if (!loading && !Downloads.busy && !com.directgames.ports.Ports.busy && !MacImage.busy) app.stopService(Intent(app, LoadService::class.java))
+            if (!loading && !Downloads.busy && !com.directgames.ports.Ports.busy && !MacImage.busy && Move.current == null) app.stopService(Intent(app, LoadService::class.java))
         }
     }
 

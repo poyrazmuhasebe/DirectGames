@@ -47,7 +47,7 @@ fun AddGame(onClose: () -> Unit, onAdded: () -> Unit) {
         }) {
             for (f in results) Line(f.name, if (f.mac) "Mac" else f.exe.name, chosen = f.exe.path in chosen, icon = { ProgramIcon(f.exe) }) { chosen = if (f.exe.path in chosen) chosen - f.exe.path else chosen + f.exe.path }
         }
-        mode == 1 -> FilePicker("Games folder", { mode = 0 }, folder = true, accept = { false }) { dir ->
+        mode == 1 -> FilePicker("Games folder", { mode = 0 }, folder = true, accept = { false }, hidden = true) { dir ->
             scope.launch {
                 val have = withContext(Dispatchers.IO) { Library.load().map { it.exe }.toSet() }
                 val r = withContext(Dispatchers.IO) { GameFinder.find(dir) }.filter { it.exe.path !in have }
@@ -55,7 +55,7 @@ fun AddGame(onClose: () -> Unit, onAdded: () -> Unit) {
                 found = r
             }
         }
-        mode == 2 -> FilePicker("Game .exe", { mode = 0 }, folder = false, accept = { it.extension.equals("exe", true) }) { exe ->
+        mode == 2 -> FilePicker("Game .exe", { mode = 0 }, folder = false, accept = { it.extension.equals("exe", true) }, hidden = true) { exe ->
             busy = true
             scope.launch {
                 val name = withContext(Dispatchers.IO) { runCatching { GameNames.known(exe, ExeInfo.read(exe)?.product).names.firstOrNull() }.getOrNull() }
@@ -69,7 +69,7 @@ fun AddGame(onClose: () -> Unit, onAdded: () -> Unit) {
                 onAdded(); onClose()
             }
         }
-        mode == 4 -> FilePicker("Mac game (.dmg)", { mode = 0 }, folder = false, accept = { it.extension.equals("dmg", true) }) { f -> if (MacImage.jobs.any { it.file == f }) onClose() else { image = MacImage(f); mode = 5 } }
+        mode == 4 -> FilePicker("Mac game (.dmg)", { mode = 0 }, folder = false, accept = { it.extension.equals("dmg", true) }, hidden = true) { f -> if (MacImage.jobs.any { it.file == f }) onClose() else { image = MacImage(f); mode = 5 } }
         mode == 5 -> image?.let { i -> ImageSheet(i, { mode = 0 }, onClose) }
         else -> Sheet("Add game", onClose) {
             Line("Games folder", icon = { Drawn(R.drawable.folder) }) { mode = 1 }

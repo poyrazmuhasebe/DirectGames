@@ -100,7 +100,7 @@ private fun StorageTile(s: Storage, modifier: Modifier, onClick: () -> Unit) {
 
 /** Folders and matching files, starting at the phone's storage and its cards. */
 @Composable
-fun FilePicker(title: String, onClose: () -> Unit, folder: Boolean, accept: (File) -> Boolean, start: File? = null, onPick: (File) -> Unit) {
+fun FilePicker(title: String, onClose: () -> Unit, folder: Boolean, accept: (File) -> Boolean, start: File? = null, hidden: Boolean = false, onPick: (File) -> Unit) {
     val context = LocalContext.current
     val roots = remember { storages(context) }
     var at by remember { mutableStateOf(start?.takeIf { it.isDirectory }) }
@@ -108,7 +108,7 @@ fun FilePicker(title: String, onClose: () -> Unit, folder: Boolean, accept: (Fil
     LaunchedEffect(at) {
         val dir = at
         list = if (dir == null) null else withContext(Dispatchers.IO) {
-            dir.listFiles().orEmpty().filter { !it.name.startsWith(".") && (it.isDirectory || !folder && accept(it)) }.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
+            dir.listFiles().orEmpty().filter { (hidden || !it.name.startsWith(".")) && (it.isDirectory || !folder && accept(it)) }.sortedWith(compareBy({ !it.isDirectory }, { it.name.startsWith(".") }, { it.name.lowercase() }))
         }
     }
     fun up() { val d = at; at = if (d == null || roots.any { it.dir == d }) null else d.parentFile }

@@ -24,6 +24,7 @@ import com.directgames.R
 import com.directgames.core.*
 import com.directgames.play.GameActivity
 import com.directgames.play.Hud
+import com.directgames.play.SecondScreen
 import com.directgames.stores.CloudSaves
 import com.directgames.stores.Downloads
 import com.directgames.stores.Ea
@@ -185,7 +186,7 @@ internal fun SizePick(now: String?, usual: String, onCustom: () -> Unit, set: (S
 @Composable
 internal fun SizeLine(game: GameEntry, set: (String?) -> Unit) {
     var own by remember { mutableStateOf(false) }
-    SizePick(game.size, Settings.size ?: Runner.usual(game), { own = true }, set)
+    SizePick(game.size, Runner.unsaid(game), { own = true }, set)
     if (own) SizeSheet(Runner.size(game), { own = false }) { own = false; set(it) }
 }
 
@@ -297,7 +298,7 @@ private class Translation(val game: GameEntry?, val keep: ((GameEntry) -> GameEn
     val boxed get() = Presets.boxed(game)
     fun setBoxed(v: Boolean) = if (game != null) keep { it.copy(boxed = if (v == Settings.boxed) null else v) } else Settings.boxed = v
 
-    val says get() = if (wine?.kind == Kind.X86) "${Box64.NAME}, ${Presets.of(Engine.BOX64, game).title}" else part(types[0])?.let { "${it.name}, ${Presets.of(it.engine, game).title}" } ?: ""
+    val says get() = if (game != null && com.directgames.core.EasyAntiCheat.on(game)) "FEX" else if (wine?.kind == Kind.X86) "${Box64.NAME}, ${Presets.of(Engine.BOX64, game).title}" else part(types[0])?.let { "${it.name}, ${Presets.of(it.engine, game).title}" } ?: ""
 }
 
 @Composable
@@ -364,7 +365,7 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf("") }
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    val names = listOf("Screen", "Games", "Controls", "Components", "Art", "Logs", "Device")
+    val names = listOf("App", "Games", "Controls", "Components", "Device")
     val turn by activity.turn
     var seen by remember { mutableIntStateOf(turn) }
     LaunchedEffect(turn) { if (turn != seen) { tab = Math.floorMod(tab + turn - seen, names.size); seen = turn } }
@@ -377,13 +378,21 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
                     0 -> {
                         Pick("Orientation", listOf(Option("Auto", "auto"), Option("Landscape", "landscape"), Option("Portrait", "portrait")), Settings.orientation) { Settings.orientation = it; activity.turn(); version++ }
                         Line("Layout", remember(version) { val (a, b) = Settings.gameLayout(true) to Settings.gameLayout(false); if (a == b) Words.of(a.title) else Words.of(a.title) + "  ·  " + Words.of(b.title) }) { open = "layout" }
+                        Pick("Game art", arts, Settings.art) { Settings.art = it; version++ }
+                        Line("Previews", onOff(Settings.previews)) { Settings.previews = !Settings.previews; version++ }
+                        if (Settings.previews) {
+                            Line("Preview sound", onOff(Settings.previewSound)) { Settings.previewSound = !Settings.previewSound; version++ }
+                            Line("Previews on Wi-Fi only", onOff(Settings.previewWifi)) { Settings.previewWifi = !Settings.previewWifi; version++ }
+                        }
+                        Line("Language", languageName()) { open = "language" }
+                    }
+                    1 -> {
                         Pick("Game orientation", TURNS, Settings.gameTurn) { Settings.gameTurn = it; version++ }
+                        if (remember { SecondScreen.any(activity) } || Settings.second != SecondScreen.AUTO) Pick("Second screen", SECONDS, Settings.second) { Settings.second = it; version++ }
                         SizePick(Settings.size, Runner.usual(), { open = "size" }) { Settings.size = it; version++ }
                         LimitPick(Settings.limit, null, Look(), 0, remember { rates(activity) }) { Settings.limit = it ?: 0; version++ }
                         if (remember { Hdr.possible(activity) }) Line("HDR", onOff(Settings.hdr)) { Settings.hdr = !Settings.hdr; version++ }
                         Pick("HUD", Hud.sizes.map { Option(Hud.name(it), it) }, Settings.hud) { Settings.hud = it; version++ }
-                    }
-                    1 -> {
                         Pick("Sync", listOf(recommended(Sync.ESYNC.title)) + syncs, Settings.sync) { Settings.sync = it; version++ }
                         Line("Processor cores", coresSay(Settings.cores)) { open = "cores" }
                         Line("Environment variables", Runner.variables(Settings.variables).size.let { if (it == 0) "None" else "$it" }) { open = "variables" }
@@ -395,17 +404,16 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
                         ControlLines(Handling.app, Settings.layout, false, version + visits, { version++ }, {}, { files { com.directgames.play.EditorActivity.open(activity, null) } }) { Settings.layout = it }
                     }
                     3 -> ComponentLines(activity, files)
-                    4 -> {
-                        Pick("Game art", arts, Settings.art) { Settings.art = it; version++ }
-                        Line("Previews", onOff(Settings.previews)) { Settings.previews = !Settings.previews; version++ }
-                        if (Settings.previews) {
-                            Line("Preview sound", onOff(Settings.previewSound)) { Settings.previewSound = !Settings.previewSound; version++ }
-                            Line("Previews on Wi-Fi only", onOff(Settings.previewWifi)) { Settings.previewWifi = !Settings.previewWifi; version++ }
-                        }
-                    }
-                    6 -> {
-                        Line("Language", languageName()) { open = "language" }
+                    else -> {
+                        Line("Storage", looked(version) { Words.of("{} free", Words.of(size(Downloads.free(android.os.Environment.getExternalStorageDirectory())))) }) { open = "storage" }
                         Line("Device info") { open = "device" }
+                        Fold("Logs", onOff(Settings.logs)) {
+                            Line("Record logs", onOff(Settings.logs)) { if (Settings.logs) { Settings.logs = false; version++ } else files { Settings.logs = true; version++ } }
+                            val own = Settings.logPlace.takeIf { it != Logs.DOCUMENTS && it != Logs.DOWNLOADS }
+                            Pick("Save logs in", listOf(Option("Documents", Logs.DOCUMENTS), Option("Downloads", Logs.DOWNLOADS)) + Option(own?.let { File(it).name } ?: "Choose a folder", own ?: "", if (own != null) "Own" else null), Settings.logPlace) { v -> if (v.isEmpty() || v == own) files { open = "place" } else { Settings.logPlace = v; version++ } }
+                            Line("Share logs") { files { open = "logs" } }
+                            Text("DirectGames ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}  ·  ${Phone.current.shortName}", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                        }
                         var asks by remember { mutableStateOf(false) }
                         val scope = rememberCoroutineScope()
                         Line("Check for updates", if (asks) "…" else activity.packageManager.getPackageInfo(activity.packageName, 0).versionName) {
@@ -415,13 +423,6 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
                                 if (r.getOrNull() == true) open = "update" else Toast.makeText(activity, if (r.isSuccess) "DirectGames is up to date" else "Updates cannot be checked right now", Toast.LENGTH_LONG).show()
                             } }
                         }
-                    }
-                    else -> {
-                        Line("Record logs", onOff(Settings.logs)) { if (Settings.logs) { Settings.logs = false; version++ } else files { Settings.logs = true; version++ } }
-                        val own = Settings.logPlace.takeIf { it != Logs.DOCUMENTS && it != Logs.DOWNLOADS }
-                        Pick("Save logs in", listOf(Option("Documents", Logs.DOCUMENTS), Option("Downloads", Logs.DOWNLOADS)) + Option(own?.let { File(it).name } ?: "Choose a folder", own ?: "", if (own != null) "Own" else null), Settings.logPlace) { v -> if (v.isEmpty() || v == own) files { open = "place" } else { Settings.logPlace = v; version++ } }
-                        Line("Share logs") { files { open = "logs" } }
-                        Text("DirectGames ${activity.packageManager.getPackageInfo(activity.packageName, 0).versionName}  ·  ${Phone.current.shortName}", Modifier.padding(8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -434,6 +435,7 @@ fun SettingsPage(activity: MainActivity, files: (() -> Unit) -> Unit) {
         "cores" -> version.let { CoresSheet(Settings.cores, Settings.coresSeen, remember { com.directgames.core.CpuCores.read().map { it.index } }, { open = "" }, { Settings.coresSeen = it; version++ }) { Settings.cores = it; version++ } }
         "language" -> LanguageSheet { open = ""; version++ }
         "device" -> DeviceSheet { open = "" }
+        "storage" -> StorageSheet(activity) { open = ""; version++ }
         "layout" -> GameLayoutSheet(androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp > it.screenHeightDp }, { version++ }) { open = "" }
         "place" -> FilePicker("Save logs in", { open = "" }, folder = true, accept = { false }) { f -> Settings.logPlace = f.path; open = ""; version++ }
         "logs" -> {
@@ -500,26 +502,8 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
         open == "translator" -> TranslatorSheet(Translation(game) { how -> keep(how) }, { open = ""; lastPart = null }, { add(it) }, lastPart)
         open == "variables" -> VariablesSheet(game.variables, { open = "" }) { n -> keep { it.copy(variables = n) } }
         open == "cores" -> CoresSheet(game.cores, game.coresSeen ?: Settings.coresSeen, remember(game.id) { game.copy(cores = null).let { g -> Cores.plan(g)?.cores ?: com.directgames.core.CpuCores.read().map { it.index } } }, { open = "" }, { v -> keep { it.copy(coresSeen = v) } }) { v -> keep { it.copy(cores = v) } }
-        open == "remove" -> {
-            var saves by remember { mutableStateOf(false) }
-            // Only a folder our own download list made is taken away with the game.
-            val files = remember { Downloads.ours(game) }
-            var busy by remember { mutableStateOf(false) }
-            if (busy) Sheet(Words.of(if (files != null) "Uninstalling {}" else "Removing {}", game.name), {}) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
-            else Sheet(Words.of(if (files != null) "Uninstall {}" else "Remove {}", game.name) + "?", { open = "" }, bottom = {
-                PillButton("Keep") { open = "" }
-                PillButton(if (files != null) "Uninstall" else "Remove", main = true) {
-                    busy = true
-                    scope.launch {
-                        val r = withContext(Dispatchers.IO) { runCatching { Library.remove(game, saves) } }
-                        busy = false
-                        r.onFailure { Toast.makeText(activity, it.message ?: "That did not work", Toast.LENGTH_LONG).show(); return@launch }
-                        if (files != null) kotlin.concurrent.thread(name = "uninstall") { Downloads.wipe(files) }
-                        onClose()
-                    }
-                }
-            }) { if (game.app == null) Line("Delete its saves too", chosen = saves) { saves = !saves } }
-        }
+        open == "remove" -> RemoveSheet(activity, game, { open = "" }, onClose)
+        open == "storage" -> GameStorageSheet(activity, game, { open = "" }, { game = it }, onClose)
         // Android runs it; only its place in the library is ours.
         game.app != null -> Sheet(game.name, onClose, tabs = listOf("Game", "Art"), tab = tab, onTab = { tab = it }) {
             if (tab == 0) {
@@ -528,22 +512,26 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
             } else ArtLines(game) { open = it }
         }
         game.mac -> MacOptions(activity, game, rates, adding, onClose, { open = it }, { t, n -> keep { it.copy(parts = if (n == null) it.parts - t else it.parts + (t to n)) } }, { add(PartType.DRIVER) }) { how -> keep(how) }
-        else -> { val tabs = listOf("Game", "Store", "Controls", "Frames", "Picture", "System", "Art").filter { it != "Store" || game.origin != null }
+        else -> { val tabs = listOf("Game", "Store", "Controls", "Screen", "System").filter { it != "Store" || game.origin != null }
         Sheet(game.name, onClose, tabs = tabs, tab = tab, onTab = { tab = it }) {
             @Composable fun part(t: PartType) = PartPick(t.title, t, game.parts[t], { add(t) }) { n -> keep { it.copy(parts = if (n == null) it.parts - t else it.parts + (t to n)) } }
             when (tabs[tab]) {
                 "Store" -> StoreLines(activity, game, onClose) { o -> keep { it.copy(origin = it.origin?.copy(options = o)) } }
                 "Game" -> {
                     Line("Saves") { open = "saves" }
-                    Line("Name", game.name) { open = "name" }
+                    Line("Storage", storageSays(game)) { open = "storage" }
+                    Fold("Name and art", "") { Line("Name", game.name) { open = "name" }; ArtLines(game) { open = it } }
                     Line("Start options", game.arguments.ifEmpty { "None" }) { open = "arguments" }
                     // Only for a game added by hand that has Ubisoft's or EA's part in it.
                     remember(game.exe, game.origin == null) { if (game.origin != null) null else if (Ea.there(game)) StoreId.EA else if (Ubisoft.there(game)) StoreId.UBISOFT else null }?.let { s ->
                         Line("${s.title} sign-in", onOff(game.account)) { keep { it.copy(account = !it.account) } }
                     }
-                    Line("Run installer") { open = "installer" }
-                    Line("Use recommended") { save { it.copy(size = null, limit = null, hz = 0, vsync = 0, shape = 0, graph = false, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), sync = null, windowsParts = null, presets = emptyMap(), boxed = null, directX = emptyMap(), mali = emptyMap(), layout = null, controls = emptyMap()) } }
-                    ShareLog(Logs.of(game.name, game.id))
+                    Fold("Tools", "") {
+                        Line("Open desktop") { onClose(); GameActivity.open(activity, game, desktop = true) }
+                        Line("Run installer") { open = "installer" }
+                        ShareLog(Logs.of(game.name, game.id))
+                        Line("Use recommended") { save { it.copy(size = null, limit = null, hz = 0, vsync = 0, shape = 0, graph = false, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), sync = null, windowsParts = null, presets = emptyMap(), boxed = null, directX = emptyMap(), mali = emptyMap(), layout = null, controls = emptyMap()) } }
+                    }
                     Line(if (Downloads.ours(game) != null) "Uninstall" else "Remove", warn = true) { open = "remove" }
                 }
                 "Controls" -> {
@@ -552,38 +540,68 @@ fun GameOptions(activity: MainActivity, start: GameEntry, onClose: () -> Unit, f
                     // The game as it is kept has changed; this sheet's copy follows.
                     ControlLines(how, game.layout, true, version, { version++; keep { it } }, {}, { onClose(); com.directgames.play.EditorActivity.open(activity, game.id) }) { l -> keep { it.copy(layout = l) } }
                 }
-                "Frames" -> {
+                "Screen" -> {
+                    SizePick(game.size, Runner.unsaid(game), { open = "size" }) { v -> keep { it.copy(size = v) } }
+                    GameTurnPick(game.turn) { v -> keep { it.copy(turn = v) } }
+                    if (remember { SecondScreen.any(activity) } || game.second != null) GameSecondPick(game.second) { v -> keep { it.copy(second = v) } }
+                    PictureLines(game.shape, game.look, { v -> keep { it.copy(shape = v) } }) { l -> keep { it.copy(look = l) } }
                     LimitPick(game.limit, Settings.limit, game.look, game.hz, rates) { v -> keep { it.copy(limit = v) } }
                     MadeLines(game.look, adding, { open = "lossless" }) { l -> keep { it.with(l) } }
                     RefreshPick(game.hz, rates) { v -> keep { it.copy(hz = v) } }
                     VsyncPick(game.vsync) { v -> keep { it.copy(vsync = v) } }
                 }
-                "Picture" -> {
-                    SizePick(game.size, Settings.size ?: Runner.usual(game), { open = "size" }) { v -> keep { it.copy(size = v) } }
-                    GameTurnPick(game.turn) { v -> keep { it.copy(turn = v) } }
-                    PictureLines(game.shape, game.look, { v -> keep { it.copy(shape = v) } }) { l -> keep { it.copy(look = l) } }
-                }
                 "System" -> {
-                    part(PartType.DRIVER)
-                    if (Mali.here) Line("Mali", maliSays(game)) { open = "mali" }
-                    Line("Graphics card games see", cardSays(game.card)) { open = "card" }
-                    Line(PartType.DXVK.title, game.parts[PartType.DXVK] ?: RECOMMENDED) { open = "directx" }
-                    part(PartType.VKD3D)
-                    part(PartType.WINE)
+                    fun state(changed: Boolean) = if (changed) "Changed" else RECOMMENDED
+                    Fold("Graphics", state(game.parts[PartType.DRIVER] != null || game.lookDriver != null || game.card != null || game.mali.isNotEmpty())) {
+                        part(PartType.DRIVER)
+                        if (Mali.here) Line("Mali", maliSays(game)) { open = "mali" }
+                        PartPick("Effects driver", PartType.DRIVER, game.lookDriver, { add(PartType.DRIVER, effects = true) }) { n -> keep { it.copy(lookDriver = n) } }
+                        Line("Graphics card games see", cardSays(game.card)) { open = "card" }
+                    }
+                    Fold("DirectX", state(listOf(PartType.DXVK, PartType.VKD3D).any { it in game.parts } || game.directX.isNotEmpty())) {
+                        Line(PartType.DXVK.title, game.parts[PartType.DXVK] ?: RECOMMENDED) { open = "directx" }
+                        part(PartType.VKD3D)
+                    }
+                    Fold("Windows", state(PartType.WINE in game.parts || game.windowsParts != null || game.variables.isNotBlank() || game.battleye != null)) {
+                        part(PartType.WINE)
+                        Line("Windows components", game.windowsParts?.let { if (it.isEmpty()) "Wine's own" else "${it.size} on" } ?: RECOMMENDED) { open = "windows" }
+                        Line("Environment variables", Runner.variables(game.variables).size.let { if (it == 0) "None" else "$it" }) { open = "variables" }
+                        if (com.directgames.core.BattlEye.splits(game)) Pick("BattlEye", listOf(Option("Ask", "")) + com.directgames.core.BattlEye.modes.map { Option(it.second, it.first.toString()) }, game.battleye?.toString() ?: "") { v -> keep { it.copy(battleye = v.toBooleanStrictOrNull()) } }
+                        else if (com.directgames.core.BattlEye.there(game)) Line("BattlEye", onOff(com.directgames.core.BattlEye.on(game))) { keep { it.copy(battleye = !com.directgames.core.BattlEye.on(game)) } }
+                    }
                     Line(TRANSLATOR, Translation(game).says) { open = "translator" }
-                    PartPick("Effects driver", PartType.DRIVER, game.lookDriver, { add(PartType.DRIVER, effects = true) }) { n -> keep { it.copy(lookDriver = n) } }
-                    Pick("Sync", listOf(recommended()) + syncs, game.sync) { v -> keep { it.copy(sync = v) } }
-                    Line("Processor cores", coresSay(game.cores)) { open = "cores" }
-                    Line("Open desktop") { onClose(); GameActivity.open(activity, game, desktop = true) }
-                    Line("Environment variables", Runner.variables(game.variables).size.let { if (it == 0) "None" else "$it" }) { open = "variables" }
-                    if (com.directgames.core.BattlEye.splits(game)) Pick("BattlEye", listOf(Option("Ask", "")) + com.directgames.core.BattlEye.modes.map { Option(it.second, it.first.toString()) }, game.battleye?.toString() ?: "") { v -> keep { it.copy(battleye = v.toBooleanStrictOrNull()) } }
-                    else if (com.directgames.core.BattlEye.there(game)) Line("BattlEye", onOff(com.directgames.core.BattlEye.on(game))) { keep { it.copy(battleye = !com.directgames.core.BattlEye.on(game)) } }
-                    Line("Windows components", game.windowsParts?.let { if (it.isEmpty()) "Wine's own" else "${it.size} on" } ?: RECOMMENDED) { open = "windows" }
+                    Fold("Processor", state(game.sync != null || game.cores != null || game.coresSeen != null)) {
+                        Pick("Sync", listOf(recommended()) + syncs, game.sync) { v -> keep { it.copy(sync = v) } }
+                        Line("Processor cores", coresSay(game.cores)) { open = "cores" }
+                    }
                 }
-                else -> ArtLines(game) { open = it }
             }
         } }
     }
+}
+
+/** Takes a game out of the library, and its files with it where our own list has put them there. */
+@Composable
+internal fun RemoveSheet(activity: MainActivity, game: GameEntry, onClose: () -> Unit, onGone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var saves by remember { mutableStateOf(false) }
+    // Only a folder our own download list made is taken away with the game.
+    val files = remember { Downloads.ours(game) }
+    var busy by remember { mutableStateOf(false) }
+    if (busy) Sheet(Words.of(if (files != null) "Uninstalling {}" else "Removing {}", game.name), {}) { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp)) }
+    else Sheet(Words.of(if (files != null) "Uninstall {}" else "Remove {}", game.name) + "?", onClose, bottom = {
+        PillButton("Keep") { onClose() }
+        PillButton(if (files != null) "Uninstall" else "Remove", main = true) {
+            busy = true
+            scope.launch {
+                val r = withContext(Dispatchers.IO) { runCatching { Library.remove(game, saves) } }
+                busy = false
+                r.onFailure { Toast.makeText(activity, it.message ?: "That did not work", Toast.LENGTH_LONG).show(); return@launch }
+                if (files != null) kotlin.concurrent.thread(name = "uninstall") { Downloads.wipe(files) }
+                onGone()
+            }
+        }
+    }) { if (game.app == null) Line("Delete its saves too", chosen = saves) { saves = !saves } }
 }
 
 /** Sends the logs of one game; nothing before its first start. */
@@ -598,16 +616,19 @@ internal fun ShareLog(logs: File?) {
 @Composable
 private fun MacOptions(activity: MainActivity, game: GameEntry, rates: List<Float>, adding: Boolean, onClose: () -> Unit, open: (String) -> Unit, part: (PartType, String?) -> Unit, driver: () -> Unit, keep: ((GameEntry) -> GameEntry) -> Unit) {
     var tab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Game", "Store", "Controls", "Frames", "Picture", "System", "Art").filter { it != "Store" || game.origin != null }
+    val tabs = listOf("Game", "Store", "Controls", "Screen", "System").filter { it != "Store" || game.origin != null }
     Sheet(game.name, onClose, tabs = tabs, tab = tab, onTab = { tab = it }) {
         when (tabs[tab]) {
             "Store" -> StoreLines(activity, game, onClose) { o -> keep { it.copy(origin = it.origin?.copy(options = o)) } }
             "Game" -> {
                 Line("Saves") { open("saves") }
-                Line("Name", game.name) { open("name") }
+                Line("Storage", storageSays(game)) { open("storage") }
+                Fold("Name and art", "") { Line("Name", game.name) { open("name") }; ArtLines(game, open) }
                 Line("Start options", game.arguments.ifEmpty { "None" }) { open("arguments") }
-                Line("Use recommended") { keep { it.copy(size = null, limit = null, hz = 0, shape = 0, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), cores = null) } }
-                ShareLog(Logs.of(game.name, game.id))
+                Fold("Tools", "") {
+                    ShareLog(Logs.of(game.name, game.id))
+                    Line("Use recommended") { keep { it.copy(size = null, limit = null, hz = 0, shape = 0, look = Look(), plainLimit = null, lookDriver = null, parts = emptyMap(), cores = null) } }
+                }
                 Line(if (Downloads.ours(game) != null) "Uninstall" else "Remove", warn = true) { open("remove") }
             }
             "Controls" -> {
@@ -617,21 +638,18 @@ private fun MacOptions(activity: MainActivity, game: GameEntry, rates: List<Floa
                 version.let { MacPadPick(how, ::changed) }
                 ControlLines(how, game.layout, true, version, ::changed, {}, { onClose(); com.directgames.play.EditorActivity.open(activity, game.id) }) { l -> keep { it.copy(layout = l) } }
             }
-            "Frames" -> {
+            "Screen" -> {
+                SizePick(game.size, Runner.unsaid(game), { open("size") }) { v -> keep { it.copy(size = v) } }
+                PictureLines(game.shape, game.look, { v -> keep { it.copy(shape = v) } }) { l -> keep { it.copy(look = l) } }
                 LimitPick(game.limit, Settings.limit, game.look, game.hz, rates) { v -> keep { it.copy(limit = v) } }
                 MadeLines(game.look, adding, { open("lossless") }) { l -> keep { it.with(l) } }
                 RefreshPick(game.hz, rates) { v -> keep { it.copy(hz = v) } }
-            }
-            "Picture" -> {
-                SizePick(game.size, Settings.size ?: Runner.usual(game), { open("size") }) { v -> keep { it.copy(size = v) } }
-                PictureLines(game.shape, game.look, { v -> keep { it.copy(shape = v) } }) { l -> keep { it.copy(look = l) } }
             }
             "System" -> {
                 PartPick(PartType.DRIVER.title, PartType.DRIVER, game.parts[PartType.DRIVER], driver) { n -> part(PartType.DRIVER, n) }
                 Line("Processor cores", coresSay(game.cores)) { open("cores") }
                 Line("Environment variables", Runner.variables(game.variables).size.let { if (it == 0) "None" else "$it" }) { open("variables") }
             }
-            else -> ArtLines(game, open)
         }
     }
 }

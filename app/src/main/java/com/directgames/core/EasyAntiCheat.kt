@@ -26,28 +26,34 @@ object EasyAntiCheat {
 
     private val linux get() = File(Paths.files, "linux")
     /** native/fexlinux/pack.sh makes it; another version is replaced. */
-    private const val VERSION = "2"
+    const val VERSION = "3"
     private const val ADDRESS = "https://github.com/The412Banner/Nightlies/releases/download/directgames-parts/linux-$VERSION.tar.zst"
-    private const val SUM = "91d7a9444ef7be2109f0db1dba9c84571a46cd16c787837ade25195715ae2dbb"
+    private const val SUM = "a4ab694ff994e91ec03816c1392924448cbe5ae7073c26e7c91a32a180f0a99f"
     /** Bytes to fetch. */
-    const val SIZE = 135627975L
+    const val SIZE = 135705890L
     private const val FOLDER = "Wine-11.0-19.12-Linux"
     /** Under this name a game has it; it stands in no list to pick from. */
     const val WINE = "DroidDeck-Proton 11-19.12 x86-64 Linux"
-    val here get() = runCatching { File(linux, "version").readText().trim() == VERSION }.getOrDefault(false)
+    /** What to fetch now: ours from the list online (Recommended), else the one this version of the app knows. */
+    private val pack get() = Recommended.linux ?: Recommended.Item(VERSION, ADDRESS, SIZE, SUM)
+    val version get() = pack.name
+    /** For the log, and for what is built anew with another one. */
+    val driver get() = Recommended.linuxDriver?.takeIf { Recommended.linuxFile() != null }?.name ?: "of package $version"
+    val here get() = runCatching { File(linux, "version").readText().trim() == version }.getOrDefault(false)
     val wine get() = if (here) Part(PartType.WINE, WINE, File(linux, FOLDER), true, false) else null
 
     @Synchronized private fun install(progress: (Float) -> Unit) {
         if (here) return
+        val pack = pack
         val new = File(Paths.files, "linux.new")
         try {
             Wipe.folder(new)
             val sum = java.security.MessageDigest.getInstance("SHA-256")
-            java.security.DigestInputStream(Components.open(ADDRESS), sum).use { from ->
-                Archive.unpack(from, new) { progress((it.toFloat() / SIZE).coerceAtMost(1f)) }
+            java.security.DigestInputStream(Components.open(pack.url), sum).use { from ->
+                Archive.unpack(from, new) { progress((it.toFloat() / pack.bytes).coerceAtMost(1f)) }
                 val rest = ByteArray(1 shl 16); while (from.read(rest) >= 0) Unit
             }
-            if (sum.digest().joinToString("") { "%02x".format(it) } != SUM) throw IOException("The download is damaged")
+            if (sum.digest().joinToString("") { "%02x".format(it) } != pack.sum) throw IOException("The download is damaged")
             for (f in File(new, "fex/bin").listFiles().orEmpty()) { place(f, Paths.name); f.setExecutable(true, true) }
             Wipe.folder(linux)
             if (!new.renameTo(linux)) throw IOException("Not enough space")
@@ -55,14 +61,14 @@ object EasyAntiCheat {
     }
 
     /** A Linux program names its loader by the full path, so FEX is told where it lies in this copy of the app. */
-    internal fun place(f: File, name: String) {
-        val b = f.readBytes()
+    internal fun place(f: File, name: String) { val b = f.readBytes(); if (place(b, name)) f.writeBytes(b) }
+    private fun place(b: ByteArray, name: String): Boolean {
         val from = "/data/data/com.directgames${"/".repeat(32)}files/".toByteArray()
         val to = "/data/data/$name".padEnd(from.size - 6, '/').toByteArray() + "files/".toByteArray()
         if (to.size != from.size) throw IOException("$name is too long")
         var n = 0; var i = 0
         while (i <= b.size - from.size) if (b[i] == from[0] && from.indices.all { b[i + it] == from[it] }) { to.copyInto(b, i); n++; i += from.size } else i++
-        if (n > 0) f.writeBytes(b)
+        return n > 0
     }
 
     // ---- the games
@@ -75,6 +81,14 @@ object EasyAntiCheat {
     fun there(game: GameEntry): Boolean = game.app == null && game.exe.isNotEmpty() && seen.getOrPut(game.exe) {
         generateSequence(File(game.exe).parentFile) { it.parentFile }.take(4).any { File(it, "EasyAntiCheat/Settings.json").isFile }
     }
+
+    /**
+     * Which of Steam's games it is. Steam gives this to what it starts, and that is the start of Easy Anti-Cheat;
+     * it starts the game past Windows, and Windows' variables are lost on that way (kernelbase/process.c of that
+     * Wine says so). Those of the whole Wine are not. Without them Steam's part in the game says there is no Steam
+     * (Dead by Daylight: "Steam offline"); VRChat knows its own number.
+     */
+    fun steam(o: com.directgames.stores.Origin?): Map<String, String> = if (o?.store != com.directgames.stores.StoreId.STEAM) emptyMap() else mapOf("SteamAppId" to o.app, "SteamGameId" to o.app, "SteamOverlayGameId" to o.app)
 
     /** The driver that comes with it is Turnip, for Adreno 600 and newer. */
     fun on(game: GameEntry): Boolean = Phone.current.wantsTurnip && there(game)
@@ -89,6 +103,7 @@ object EasyAntiCheat {
     /** Gets what is missing: its Linux once, and the runtime from Steam, as Steam itself would; that one is looked after every few days. */
     fun bring(online: Boolean, at: (String, Float) -> Unit) {
         if (!here) { at("Easy Anti-Cheat", 0f); install { at("Easy Anti-Cheat", it) } }
+        if (online) runCatching { Recommended.bringLinuxDriver() }.onFailure { android.util.Log.w("DirectGames", "driver", it) }
         val note = File(runtime, ".directgames.json")
         if (ready && (!online || System.currentTimeMillis() - note.lastModified() < 3 * 86_400_000L)) return
         val steam = Shelf.store(StoreId.STEAM)
@@ -130,17 +145,6 @@ object EasyAntiCheat {
         val etc = File(linux, "root/etc")
         File(etc, "resolv.conf").writeText(Net.resolver(Net.servers(context), env["DG_IPV4"] == "1"))
         File(etc, "hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
-        renew(File(linux, "$FOLDER/lib/wine/x86_64-unix/nsiproxy.so"), context.assets.open("linux/nsiproxy.so").use { it.readBytes() })
-    }
-
-    /**
-     * Newer than in the package: Wine's list of network cards. The old one never answered on phones that keep
-     * strictly to Android's rules, and Steam waited for ever (native/fexlinux/addresses.c, workflow fexwine).
-     */
-    internal fun renew(f: File, new: ByteArray) {
-        if (f.length() == new.size.toLong() && f.readBytes().contentEquals(new)) return
-        val beside = File(f.path + ".new").apply { writeBytes(new) }
-        if (!beside.renameTo(f)) throw IOException("${f.name}: not written")
     }
 
     /** What is Android's in the surroundings goes, and the small Linux comes. */
@@ -161,7 +165,7 @@ object EasyAntiCheat {
             "FEX_THUNKHOSTLIBS" to File(fex, "lib/fex-emu/HostThunks").path, "FEX_THUNKGUESTLIBS" to File(fex, "share/fex-emu/GuestThunks").path, "FEX_THUNKCONFIG" to bridge.path,
             "DG_ROOM" to room.path, "XDG_RUNTIME_DIR" to File(room, "tmp").path,
             // The same driver, made for Linux.
-            "DG_DRIVER" to File(fex, "lib/libvulkan_freedreno.so").path,
+            "DG_DRIVER" to (Recommended.linuxFile() ?: File(fex, "lib/libvulkan_freedreno.so")).path,
             "PROTON_EAC_RUNTIME" to runtime.path,
         )
     }

@@ -6,6 +6,8 @@ import com.directgames.core.Mac
 import com.directgames.core.Saves
 import com.directgames.play.MacInput
 import com.directgames.play.MacPad
+import com.directgames.play.Screen
+import com.directgames.play.Unhurried
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -33,11 +35,15 @@ class MacTest {
     @Test fun `a Mac game is found and told from one that cannot run`() {
         val good = app("Games/Star Trail/Star Trail.app", "trail", "com.a.trail", program(arm, intel))
         app("Games/Star Trail/Crash Reporter.app", "crash", "com.a.crash", program(arm))
-        app("Games/Old/Old.app", "old", "com.a.old", program(intel))
+        app("Games/Old/Old.app", "old", "com.a.old", program(7))
+        app("Games/Pentium/Pentium.app", "p", "com.a.p", program(intel))
         File(temp.root, "Games/Pc").mkdirs(); File(temp.root, "Games/Pc/pc.exe").writeText("MZ")
         val all = Mac.find(File(temp.root, "Games")).associate { it.name to Mac.problem(it) }
-        assertEquals(setOf("Star Trail", "Old"), all.keys)
-        assertEquals("Made for Intel Macs only", all["Old"])
+        assertEquals(setOf("Star Trail", "Old", "Pentium"), all.keys)
+        assertEquals(Mac.TOO_OLD, all["Old"])
+        assertNull(all["Pentium"])
+        // Its code is translated; one that has both parts runs as it is.
+        assertTrue(Mac.intel(Mac.main(File(temp.root, "Games/Pentium"))!!) && !Mac.intel(Mac.main(File(temp.root, "Games/Star Trail"))!!))
         // One picked by itself is that one alone, whatever lies beside it; also from a folder inside it.
         val older = app("Games/Star Trail/1.0/Star Trail.app", "trail", "com.a.trail", program(arm))
         assertEquals(2, Mac.find(File(temp.root, "Games/Star Trail")).size)
@@ -46,7 +52,6 @@ class MacTest {
         val b = Mac.main(File(temp.root, "Games/Star Trail"))!!
         assertEquals("com.a.trail", b.bundleId)
         assertEquals(good.path, Mac.bundle(b.executable!!)!!.path)
-        assertTrue(Mac.runs(program(arm, intel)) && Mac.runs(program(arm)) && !Mac.runs(program(intel)) && !Mac.runs("MZ".toByteArray()))
         // What lies in an .app is never taken for a Windows game.
         File(good, "Contents/Resources").mkdirs(); File(good, "Contents/Resources/setup game.exe").writeText("MZ")
         assertEquals(listOf("pc.exe"), GameFinder.find(File(temp.root, "Games")).filter { !it.mac }.map { it.exe.name })
@@ -69,6 +74,60 @@ class MacTest {
         val c = temp.newFolder("c"); File(c, "users/x/Documents").mkdirs(); File(c, "users/x/Documents/s").writeText("mine")
         Saves.restore(zip, c, null)
         assertEquals("mine", File(c, "users/x/Documents/s").readText())
+    }
+
+    @Test fun `a game keeps the release it was asked for in`() {
+        val g = com.directgames.stores.Owned(com.directgames.stores.StoreId.STEAM, org.json.JSONObject().put("app", "1520").put("data", org.json.JSONObject().put("own", 1)))
+        assertNull(g.release); assertSame(g, g.on(null))
+        val old = g.forMac().on("legacy")
+        assertEquals(listOf("legacy", "true", "1"), listOf(old.release, "${old.mac}", old.json.getJSONObject("data").get("own").toString()))
+        assertNull(old.on(null).release); assertTrue(old.on(null).mac)
+        assertNull(g.on("public").release)
+        // The other stores have no such thing.
+        assertNull(com.directgames.stores.Owned(com.directgames.stores.StoreId.EPIC, org.json.JSONObject().put("app", "x")).on("legacy").release)
+    }
+
+    @Test fun `the store is asked once a month for a Mac version`() {
+        val usual = com.directgames.core.Details.askMac
+        try {
+            val kept = File(temp.root, "details/mac.json")
+            fun game(s: com.directgames.stores.StoreId, app: String) = com.directgames.stores.Owned(s, org.json.JSONObject().put("app", app))
+            val asked = ArrayList<String>()
+            com.directgames.core.Details.askMac = { o -> asked += o.app; if (o.app == "3") throw java.io.IOException("no net"); if (o.app == "1") "intel" else "" }
+            fun mac(app: String, now: Long, s: com.directgames.stores.StoreId = com.directgames.stores.StoreId.STEAM) = runCatching { com.directgames.core.Details.mac(game(s, app), kept, now, can = true) }.getOrDefault("lost")
+            val month = 31L * 24 * 3600 * 1000
+            assertEquals(listOf("intel", "intel", null, null), listOf(mac("1", 5), mac("1", 6), mac("2", 5), mac("2", 6)))
+            assertEquals(listOf("1", "2"), asked)
+            // An answer that did not come is no answer, and an old one is asked for again.
+            assertEquals(listOf("lost", "lost", "intel"), listOf(mac("3", 5), mac("3", 6), mac("1", 5 + month)))
+            assertEquals(listOf("1", "2", "3", "3", "1"), asked)
+            // Stores without games for a Mac are not asked.
+            assertNull(mac("1", 5, com.directgames.stores.StoreId.XBOX)); assertEquals(5, asked.size)
+        } finally { com.directgames.core.Details.askMac = usual }
+    }
+
+    @Test fun `a tap lets the game see the pointer before the click`() {
+        var clock = 1000L
+        val plans = ArrayList<Pair<Long, () -> Unit>>()
+        val said = ArrayList<Pair<Long, Int>>()
+        val t = Unhurried({ f, _, _, _ -> said += clock to f }, { ms, then -> plans += clock + ms to then }, { clock })
+        fun until(end: Long) { while (true) { val p = plans.filter { it.first <= end }.minByOrNull { it.first } ?: break; plans -= p; clock = p.first; p.second() }; clock = end }
+        val place = Screen.MOVE or Screen.ABSOLUTE
+        // A quick tap: all at once from the finger, one after the other for the game.
+        t.take(place, 10f, 20f, 0); t.take(Screen.LEFT_DOWN, 0f, 0f, 0); t.take(place, 11f, 20f, 0); t.take(Screen.LEFT_UP, 0f, 0f, 0)
+        until(2000)
+        assertEquals(listOf(1000L to place, 1060L to Screen.LEFT_DOWN, 1060L to place, 1100L to Screen.LEFT_UP), said)
+        // Where the pointer is already nothing has to be waited for, and a drag follows the finger.
+        said.clear(); t.take(place, 11f, 20f, 0); t.take(Screen.LEFT_DOWN, 0f, 0f, 0); clock = 2100; t.take(place, 50f, 20f, 0); t.take(Screen.LEFT_UP, 0f, 0f, 0)
+        assertEquals(listOf(2000L to place, 2000L to Screen.LEFT_DOWN, 2100L to place, 2100L to Screen.LEFT_UP), said)
+        assertTrue(plans.isEmpty())
+    }
+
+    @Test fun `a game that simply leaves has not crashed`() {
+        assertNull(Mac.told(android.app.ApplicationExitInfo.REASON_EXIT_SELF, 0)!!.problem)
+        assertEquals("by itself, with 3", Mac.told(android.app.ApplicationExitInfo.REASON_EXIT_SELF, 3)!!.why)
+        assertEquals(Mac.NO_MEMORY, Mac.told(android.app.ApplicationExitInfo.REASON_LOW_MEMORY, 0)!!.problem)
+        assertNull(Mac.told(android.app.ApplicationExitInfo.REASON_CRASH_NATIVE, 11))
     }
 
     @Test fun `keys and buttons are the Mac's`() {

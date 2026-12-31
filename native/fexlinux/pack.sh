@@ -13,7 +13,9 @@ w=tree/Wine-11.0-19.12-Linux; mv proton/*/files "$w"; mv proton/*/LICENSE* proto
     share/wine/{mono,gecko} lib/{cmake,pkgconfig,x86_64-w64-mingw32,i386-w64-mingw32,vkd3d} lib/wine/{d7vk,dxvk,vkd3d-proton,nvapi,igdext,discord-rpc-bridge,icu} bin/{msidb,xrandr}
   for d in lib/x86_64-linux-gnu lib/i386-linux-gnu; do rm -rf $d/{cmake,pkgconfig,fst,glslang} $d/lib{VkLayer_,dxvk_nvapi,onnxruntime,piper,espeak,lsteamclient_overlay,openxr}*; done
   echo "DroidDeck-Proton 11.0-19.12 for x86-64 Linux" > linux.txt )
-cp fexwine/x86_64-unix/*.so "$w/lib/wine/x86_64-unix/"
+# Files of Wine that are there already may not be written to.
+cp -f fexwine/x86_64-unix/*.so "$w/lib/wine/x86_64-unix/"
+cp -f fexwine/x86_64-windows/*.dll "$w/lib/wine/x86_64-windows/"
 # The Windows side of our display and sound parts is the same as in the app's other x86-64 Wine.
 for a in x86_64 i386; do cp "$here/drv/$a-windows/"*.drv "$w/lib/wine/$a-windows/"; done
 

@@ -79,6 +79,8 @@ fn report() {
     if let Some(l) = &link {
         let _ = dglink::send(l.as_raw_fd(), &dglink::Message::new(dglink::kind::HELLO, &[dglink::VERSION, dglink::ROLE_SHADERS, std::process::id() as i32]), None);
     }
+    // The builder has no line to the app; it reads this.
+    let tell = std::env::var_os("DG_TELL").is_some();
     let (mut told, mut saved, mut news) = ((0, 0), 0, Instant::now());
     loop {
         std::thread::sleep(Duration::from_millis(200));
@@ -86,6 +88,7 @@ fn report() {
         if now != told {
             if now.1 != told.1 { news = Instant::now(); }
             told = now;
+            if tell { log!("built {}", now.1); }
             if let Some(l) = &link { let _ = dglink::send(l.as_raw_fd(), &dglink::Message::new(dglink::kind::SHADERS, &[now.0, now.1]), None); }
         }
         // Three quiet seconds after new ones, or half a minute of steady building.

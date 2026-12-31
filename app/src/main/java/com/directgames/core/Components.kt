@@ -50,7 +50,7 @@ object Components {
     fun recommended(type: PartType, phone: Phone = Phone.current, phoneDriver: Boolean = !phone.wantsTurnip): Part? {
         val ours = list(type).filter { it.ours }
         return when (type) {
-            PartType.DRIVER -> if (phone.wantsTurnip) ours.firstOrNull() else null
+            PartType.DRIVER -> if (phone.wantsTurnip) list(type).firstOrNull { it.name == Recommended.driver && driverFile(it.dir) != null } ?: ours.firstOrNull { !fetched(it) } ?: ours.firstOrNull() else null
             // The newest DXVK asks for more than phone makers' drivers have.
             PartType.DXVK -> ours.firstOrNull { it.forMali == phoneDriver } ?: ours.firstOrNull()
             PartType.FEX -> ours.firstOrNull { it.engine == Engine.FEX }
@@ -124,7 +124,24 @@ object Components {
             makeRunnable(wine.dir)
         }
         Box64.file.setExecutable(true, true)
+        Recommended.forget()
         installed.writeText(text)
+    }
+
+    /** A driver we recommend, which came after the app (Recommended). */
+    fun fetched(p: Part) = runCatching { JSONObject(File(p.dir, INFO).readText()).optBoolean("fetched") }.getOrDefault(false)
+
+    internal fun addOurs(input: InputStream, name: String) {
+        val temp = File(Paths.files, "recommended").also { Wipe.folder(it) }
+        try {
+            Archive.unpack(input, temp) {}
+            val root = rootOf(temp)
+            check(PartType.DRIVER, root)
+            val target = folder(PartType.DRIVER, name)
+            Wipe.folder(target); target.parentFile?.mkdirs()
+            File(root, INFO).writeText(JSONObject().put("name", name).put("ours", true).put("fetched", true).toString())
+            if (!root.renameTo(target)) throw IOException("Not enough space")
+        } finally { Wipe.folder(temp) }
     }
 
     /** Where a part that comes with the app is unpacked to. */

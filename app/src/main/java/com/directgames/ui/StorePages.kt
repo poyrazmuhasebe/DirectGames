@@ -352,9 +352,11 @@ private fun Code(rows: String) {
 @Composable
 fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
     var mac by remember { mutableStateOf(false) }
-    val game = remember(mac) { if (mac) wanted.forMac() else wanted }
+    var release by remember { mutableStateOf<String?>(null) }
+    val game = remember(mac, release) { (if (mac) wanted.forMac() else wanted).on(release) }
+    val releases by produceState(emptyList<Store.Release>(), mac) { value = withContext(Dispatchers.IO) { runCatching { Shelf.store(wanted.store).releases(if (mac) wanted.forMac() else wanted) }.onFailure { android.util.Log.w("DirectGames", "releases", it) }.getOrDefault(emptyList()) } }
     // Only offered when that version is known to run here.
-    val both by produceState(false) { if (com.directgames.core.Mac.supported && wanted.store in setOf(StoreId.STEAM, StoreId.GOG, StoreId.EPIC)) value = withContext(Dispatchers.IO) { runCatching { Shelf.store(wanted.store).ask("mac", JSONObject().put("app", wanted.app).put("game", wanted.json)) == true }.onFailure { android.util.Log.w("DirectGames", "mac version", it) }.getOrDefault(false) } }
+    val both by produceState<String?>(null) { value = withContext(Dispatchers.IO) { runCatching { com.directgames.core.Details.mac(wanted) }.onFailure { android.util.Log.w("DirectGames", "mac version", it) }.getOrNull() } }
     val context = LocalContext.current
     val places = remember { storages(context) }
     var place by remember { mutableStateOf(places.maxByOrNull { Downloads.free(it.dir) } ?: places.first()) }
@@ -362,13 +364,13 @@ fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
     var extras by remember { mutableStateOf<Set<String>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var again by remember { mutableIntStateOf(0) }
-    val offer by produceState<Pair<Any, Offer>?>(null, language, again, mac) {
+    val offer by produceState<Pair<Any, Offer>?>(null, language, again, mac, release) {
         problem = null
-        value = withContext(Dispatchers.IO) { runCatching { com.directgames.core.Details.offer(game, language) }.onFailure { problem = it.message ?: "No connection" }.getOrNull() }?.let { (mac to language) to it } ?: value
+        value = withContext(Dispatchers.IO) { runCatching { com.directgames.core.Details.offer(game, language) }.onFailure { problem = it.message ?: "No connection" }.getOrNull() }?.let { Triple(mac, language, release) to it } ?: value
     }
     val o = offer?.second
     // While another version or language is asked for, the numbers are still those of the one before.
-    val now = offer?.first == mac to language
+    val now = offer?.first == Triple(mac, language, release)
     LaunchedEffect(o) { if (language == null && o != null) o.own()?.takeIf { l -> o.languages.none { it.on && it.id == l } }?.let { language = it } }
     val chosen = extras ?: o?.extras?.filter { it.on }?.map { it.id }?.toSet().orEmpty()
     val bytes = o?.disk(chosen) ?: 0
@@ -386,7 +388,8 @@ fun InstallSheet(wanted: Owned, onClose: () -> Unit) {
             problem != null -> Text(problem!!, Modifier.padding(12.dp), color = Color.White)
             o == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
             else -> {
-                if (both) Pick("Version", listOf(Option("Windows", false), Option("Mac", true)), mac) { mac = it; extras = null }
+                both?.let { k -> Pick("Version", listOf(Option("Windows", false), Option(com.directgames.core.Details.macName(k), true)), mac) { mac = it; extras = null; release = null } }
+                if (releases.size > 1) ReleasePick(releases, release) { release = it; extras = null }
                 Pick("Where", places.map { Option(it.name, it, Words.of("{} free", Words.of(size(Downloads.free(it.dir))))) }, place) { place = it }
                 if (now) Room(o.net(chosen), bytes, free)
                 if (o.languages.size > 1) Pick("Language", o.languages.map { Option(it.name, it.id) }, language ?: o.languages.firstOrNull { it.on }?.id ?: o.languages[0].id) { language = it }
@@ -536,9 +539,14 @@ fun StoreLines(activity: MainActivity, game: GameEntry, onClose: () -> Unit, set
     if (o.store == StoreId.XBOX) Line("Cloud saves", onOff(on("saves", false))) { flip("saves", false) }
     else if (o.store != StoreId.AMAZON) Line("Cloud saves", onOff(on("cloud", true))) { flip("cloud", true) }
     val owned = Shelf.find(game)
-    fun load() {
-        if (owned == null) { Toast.makeText(activity, "Sign in to ${o.store.title} first", Toast.LENGTH_LONG).show(); return }
-        Downloads.add(Downloads.Item(owned, java.io.File(o.options["place"] ?: return), o.options["language"], o.options["extras"]?.split('\n').orEmpty(), update = true)); onClose()
+    fun load(what: Owned? = owned) {
+        if (what == null) { Toast.makeText(activity, "Sign in to ${o.store.title} first", Toast.LENGTH_LONG).show(); return }
+        Downloads.add(Downloads.Item(what, java.io.File(o.options["place"] ?: return), o.options["language"], o.options["extras"]?.split('\n').orEmpty(), update = true)); onClose()
+    }
+    val releases by produceState(emptyList<Store.Release>(), game.id) { if (owned != null && o.options["place"] != null) value = withContext(Dispatchers.IO) { runCatching { Shelf.store(o.store).releases(owned) }.onFailure { android.util.Log.w("DirectGames", "releases", it) }.getOrDefault(emptyList()) } }
+    if (owned != null && (releases.size > 1 || owned.release != null && releases.isNotEmpty())) ReleasePick(releases, owned.release) { r ->
+        // An older release may not read what a newer one has saved.
+        if (r != owned.release) scope.launch { withContext(Dispatchers.IO) { runCatching { com.directgames.core.Saves.backUp(game, automatic = false) }.onFailure { android.util.Log.w("DirectGames", "backup", it) } }; load(owned.on(r)) }
     }
     var newest by remember { mutableStateOf<String?>(null) }
     Line("Update", newest) {
@@ -549,6 +557,11 @@ fun StoreLines(activity: MainActivity, game: GameEntry, onClose: () -> Unit, set
     }
     Line("Check files") { load() }
 }
+
+/** Older releases of a game and tests of the next one, as its developer has put them up. */
+@Composable
+private fun ReleasePick(all: List<Store.Release>, now: String?, onPick: (String?) -> Unit) =
+    Pick("Release", all.map { Option(it.name ?: "Newest", it.name, it.description.take(40).ifEmpty { null }) }, now, value = now ?: "Newest", onPick = onPick)
 
 /** Steam's own offline mode. Its client must have been signed in with this game once; until then a tap says so. */
 @Composable

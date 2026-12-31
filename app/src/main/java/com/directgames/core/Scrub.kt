@@ -33,6 +33,13 @@ object Scrub {
     private val outside = Regex("(?i)(external\\s+(?:ip\\s+)?address\\s*[:=]?\\s*['\"]?|external\\s+ip\\s*[:=]?\\s*['\"]?)([0-9A-Fa-f:.]{7,})")
     /** A Steam sign-in names the address it was made from and the one it was confirmed from. */
     private val signIn = Regex("(?i)(\\bip_(?:subject|confirmer)\\b[\\\\\"'\\s:=]*)([0-9A-Fa-f:.]{3,})")
+    /** VRChat and others name who is signed in. */
+    private val who = Regex("(?i)(\\b(?:user authenticated|logged in as|signed in as|player ?name|nick ?name|user ?name|persona ?name)\\b[\"'\\s:=]*)([^\\s\"',;)][^\"',;)\\r\\n]*)")
+    /** VRChat puts every player's number behind the name. */
+    private val player = Regex("\\busr_[0-9A-Fa-f\\-]{36}")
+    private val named = Regex("(?i)(?:\\bfor|authenticated:|onplayer\\w+|\\bjoined|\\bleft)\\s+(\\S.{1,40}?) \\(usr_")
+    /** The names in a game's own log, so that they go from its other lines, too. */
+    fun learnPlayers(text: String) = learn(named.findAll(text).map { it.groupValues[1] }.toSet())
     private val login = Regex("(OnLoginStateChange |OnLoginUsersChanged )(\\S.*)$")
 
     @Volatile private var names: List<Regex> = emptyList()
@@ -93,6 +100,8 @@ object Scrub {
             t = outside.replace(t) { it.groupValues[1] + "<redacted:ip>" }
             t = signIn.replace(t) { it.groupValues[1] + "<redacted:ip>" }
             for (r in own) t = r.replace(t, "<redacted:ip>")
+            t = player.replace(t, "<redacted:account>")
+            if (strict) t = who.replace(t) { it.groupValues[1] + "<redacted:account>" }
             t = login.replace(t) { it.groupValues[1] + "<redacted:account>" }
             for (r in names) t = r.replace(t, "<redacted:account>")
             t = email.replace(t, "<redacted:email>")
@@ -101,7 +110,7 @@ object Scrub {
         } catch (e: Throwable) { "<redaction failed; line withheld>" }
     }
 
-    fun strict(name: String) = name.startsWith("steam") || name.startsWith("store")
+    fun strict(name: String) = name.startsWith("steam") || name.startsWith("store") || name.startsWith(GameLogs.NAME)
 
     private const val MOST = 12L shl 20
     private const val HEAD = 2L shl 20

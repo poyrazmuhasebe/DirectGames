@@ -46,6 +46,9 @@ class OnScreen(context: Context, private val send: (PadState) -> Unit, private v
     /** Where a finger goes that is on none of them, instead of being a mouse: x, y and whether it is down. */
     var direct: ((Float, Float, Boolean) -> Unit)? = null
 
+    /** Nothing lies below them that has to be seen. */
+    var solid = false
+
     var layout: Layout = Layout.of(null)
         set(v) { field = v; build() }
 
@@ -117,7 +120,7 @@ class OnScreen(context: Context, private val send: (PadState) -> Unit, private v
         if (width == 0 || height == 0) return
         removeAllViews(); faces.clear(); caps.clear()
         fingers.controls = layout.controls(width / dp, height / dp, Handling.now.touchSize / 100f).filter { !editing || it.kind != Kind.MENU }
-        alpha = if (editing) 1f else Handling.now.touchOpacity / 100f
+        alpha = if (editing || solid) 1f else Handling.now.touchOpacity / 100f
         for (c in fingers.controls) {
             faces[c.id] = Face(context, c, dp, drawn(c.drawing.picture), layout.accent ?: c.colour).also { it.frame = editing; it.chosen = c.id == "$chosen"; put(it, c, c.wide) }
             if (c.kind == Kind.STICK) caps[c.id] = Cap(context, c, dp, drawn(c.drawing.knob), layout.accent ?: c.colour).also { put(it, c, 0f) }

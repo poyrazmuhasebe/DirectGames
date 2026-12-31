@@ -409,6 +409,11 @@ fn a_port_gets_another_systems_files() {
     let d = folder("steam-port-files");
     let (s, _) = steam(&w, true);
     assert_eq!(call(&s, "branches", &json!({ "app": 480, "os": "macos" }), &Quiet::default()).unwrap(), json!([{ "name": "public", "description": "", "build": "5" }, { "name": "old", "description": "Patch 1", "build": "4" }]));
+    // What is installed stays on its release, and one that has been taken away is not swapped for another.
+    let on = |data: Value| s.newest(&Owned { app: "480".into(), data, ..Default::default() });
+    assert_eq!((on(json!({})).unwrap().as_deref(), on(json!({ "os": "macos", "branch": "old" })).unwrap().as_deref()), (Some("5"), Some("4")));
+    let gone = Owned { app: "480".into(), data: json!({ "branch": "older" }), ..Default::default() };
+    for wrong in [s.newest(&gone).err().unwrap(), s.offer(&gone, None).err().unwrap(), s.install(&gone, &Wish { folder: d.clone(), ..Default::default() }, &Quiet::default()).err().unwrap()] { assert_eq!(wrong.to_string(), "Steam no longer offers this release"); }
     let game = Owned { app: "480".into(), data: json!({ "os": "macos", "branch": "old", "port": true }), ..Default::default() };
     assert_eq!((s.offer(&game, None).unwrap().version.as_str(), s.offer(&game, None).unwrap().bytes), ("4", 8));
     let i = s.install(&game, &Wish { folder: d.clone(), ..Default::default() }, &Quiet::default()).unwrap();

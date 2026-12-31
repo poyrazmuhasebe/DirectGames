@@ -33,7 +33,7 @@ object Words {
     val rightToLeft get() = language == "ar"
 
     /** The nearest of [languages] to what the phone speaks. */
-    internal fun nearest(l: Locale): String {
+    fun nearest(l: Locale): String {
         val tag = l.toLanguageTag()
         return when (val s = l.language) {
             "zh" -> when { l.country in setOf("HK", "MO") -> "zh-HK"; l.country == "TW" || l.script == "Hant" -> "zh-TW"; else -> "zh-CN" }

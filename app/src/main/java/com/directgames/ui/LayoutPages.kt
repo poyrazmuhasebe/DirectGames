@@ -342,7 +342,7 @@ private fun PictureSheet(e: LayoutEditor, title: String, now: Int, built: Boolea
 }
 
 @Composable
-private fun Tile(chosen: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun Tile(chosen: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Box(Modifier.aspectRatio(1f).choice(shape, 1.06f, onClick = onClick).background(if (chosen) Cyan.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.07f)).border(1.dp, if (chosen) Cyan else Color.White.copy(alpha = 0.12f), shape).padding(9.dp)) { content() }
 }

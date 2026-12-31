@@ -105,6 +105,12 @@ class Layout(val id: String, val name: String, val items: List<Item>, val pictur
         /** Keeps [l], a layout from a file or from the net, under a name of its own. */
         fun take(l: Layout) = Layout("l" + System.currentTimeMillis().toString(36), free(l.name), l.items, l.pictures, l.accent).also { it.save() }
 
+        /** Nothing but the left stick, as large as a square screen takes it; made once. */
+        fun stick(): Layout {
+            val name = com.directgames.core.Words.of("One large stick")
+            return all().firstOrNull { it.own && it.name == name } ?: take(Layout("", name, listOf(Item(Kind.STICK, Act.four(Act.STICK_L), 0.5f, 0.5f, 3.2f))))
+        }
+
         /** The user's own version of [l], to be changed. */
         fun copy(l: Layout, w: Float, h: Float): Layout {
             val u = w / 100

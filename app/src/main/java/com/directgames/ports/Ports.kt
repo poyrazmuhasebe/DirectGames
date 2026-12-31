@@ -194,7 +194,7 @@ object Ports {
     }
 
     /** Android wants a service to be up before it is stopped, also when there was next to nothing to do. */
-    private fun rest() = main.postDelayed({ if (!busy && !Downloads.busy && !Updates.loading && !com.directgames.core.MacImage.busy) app.stopService(Intent(app, LoadService::class.java)) }, 1500)
+    private fun rest() = main.postDelayed({ if (!busy && !Downloads.busy && !Updates.loading && !com.directgames.core.MacImage.busy && com.directgames.core.Move.current == null) app.stopService(Intent(app, LoadService::class.java)) }, 1500)
 
     fun stop(j: Job) { j.stop = true; j.says = "Stopping"; thread { Engine.halt(j.id) } }
 

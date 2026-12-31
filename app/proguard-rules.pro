@@ -10,6 +10,7 @@
 -keep class com.winlator.star.widget.MaliGpuCounters { *; }
 # Run on its own before an install (docs: nothing may delete through a link).
 -keep class com.directgames.core.WipeCheck { *; }
+-keep class com.directgames.core.MacSpeed { *; }
 -keep class com.directgames.core.Wipe { *; }
 # WebRTC's part in C looks them up by name.
 -keep class org.webrtc.** { *; }

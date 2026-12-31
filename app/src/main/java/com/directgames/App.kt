@@ -22,7 +22,7 @@ class App : Application() {
         // would not exist yet for that page, and it would crash.
         listOf(Shelf, Downloads, Updates, Sway, com.directgames.ports.Ports)
         com.directgames.core.MacImage.open(this)
-        kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { com.directgames.core.Library.tidy() }
+        kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { com.directgames.core.Library.tidy(); runCatching { com.directgames.core.Move.tidy() }; runCatching { com.directgames.core.Saves.tidy() } }
     }
 
     /** The phone may be set to another language meanwhile. */

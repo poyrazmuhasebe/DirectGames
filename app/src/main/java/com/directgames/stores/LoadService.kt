@@ -43,9 +43,10 @@ class LoadService : Service() {
         val u = Updates.found?.takeIf { i == null && Updates.loading }
         val p = Ports.current?.takeIf { i == null && u == null }
         val m = com.directgames.core.MacImage.current?.takeIf { i == null && u == null && p == null }
+        val g = com.directgames.core.Move.current?.takeIf { i == null && u == null && p == null && m == null }
         val open = PendingIntent.getActivity(this, 0, packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, "load").setSmallIcon(R.drawable.icon_small).setContentTitle(i?.game?.title ?: u?.let { "DirectGames ${it.version}" } ?: p?.title ?: m?.title ?: Words.of("Downloads")).setContentText(i?.says?.let { Words.of(it) } ?: i?.let { "${(it.part * 100).toInt()} %" } ?: u?.let { "${(Updates.part * 100).toInt()} %" } ?: p?.says?.let { Words.of(it) } ?: p?.let { "${(it.part * 100).toInt()} %" } ?: m?.let { "${(it.part * 100).toInt()} %" })
-            .setProgress(1000, ((i?.part ?: u?.let { Updates.part } ?: p?.part ?: m?.part ?: 0f) * 1000).toInt(), i == null && u == null && (p ?: m) == null || p?.total == 0L || m?.total == 0L || i?.total == 0L).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
+        return Notification.Builder(this, "load").setSmallIcon(R.drawable.icon_small).setContentTitle(i?.game?.title ?: u?.let { "DirectGames ${it.version}" } ?: p?.title ?: m?.title ?: g?.game?.name ?: Words.of("Downloads")).setContentText(i?.says?.let { Words.of(it) } ?: i?.let { "${(it.part * 100).toInt()} %" } ?: u?.let { "${(Updates.part * 100).toInt()} %" } ?: p?.says?.let { Words.of(it) } ?: p?.let { "${(it.part * 100).toInt()} %" } ?: m?.let { "${(it.part * 100).toInt()} %" } ?: g?.let { j -> j.says?.let { Words.of(it) } ?: "${(j.part * 100).toInt()} %" })
+            .setProgress(1000, ((i?.part ?: u?.let { Updates.part } ?: p?.part ?: m?.part ?: g?.part ?: 0f) * 1000).toInt(), i == null && u == null && (p ?: m ?: g) == null || p?.total == 0L || m?.total == 0L || g?.total == 0L || i?.total == 0L).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).build()
     }
 
     override fun onDestroy() { ui.removeCallbacks(tick); awake?.let { if (it.isHeld) it.release() }; wifi?.let { if (it.isHeld) it.release() }; super.onDestroy() }

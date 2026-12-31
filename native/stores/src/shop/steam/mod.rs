@@ -67,7 +67,11 @@ impl Shop for Steam {
     fn owned(&self) -> Res<Vec<Owned>> { let o = self.lib.owned(&self.s)?; self.s.renew(); Ok(o) }
     fn offer(&self, game: &Owned, language: Option<&str>) -> Res<Offer> { install::offer(&self.s, &self.lib, install::app(game)?, &info::Build::read(&game.data), language) }
     fn install(&self, game: &Owned, wish: &Wish, task: &dyn Task) -> Res<Installed> { install::install(&self.s, &self.lib, install::app(game)?, &info::Build::read(&game.data), wish, task) }
-    fn newest(&self, game: &Owned) -> Res<Option<String>> { Ok(Some(info::build(self.lib.info(&self.s, install::app(game)?, true)?.as_ref())).filter(|b| !b.is_empty())) }
+    fn newest(&self, game: &Owned) -> Res<Option<String>> {
+        let (i, build) = (self.lib.info(&self.s, install::app(game)?, true)?, info::Build::read(&game.data));
+        install::there(i.as_ref(), &build)?;
+        Ok(Some(info::build_on(i.as_ref(), &build.branch)).filter(|b| !b.is_empty()))
+    }
     fn prepare(&self, start: &mut Start, task: &dyn Task) -> Res<()> { self.begin(start, task) }
     fn cloud(&self) -> Option<&dyn Cloud> { Some(&self.sky) }
 
@@ -77,7 +81,7 @@ impl Shop for Steam {
             "login" => login::password(s, &self.code, &text(args, "name"), &text(args, "password"), task),
             "qr" => login::qr(s, &self.code, task),
             "guard" => { self.code.give(&text(args, "code")); Ok(Value::Null) }
-            // The versions of a game a port can be given.
+            // The releases of a game: older ones, tests of the next.
             "branches" => { let a = app(args)?; Ok(json!(info::branches(self.lib.info(s, a, true)?.as_ref(), &text(args, "os")))) }
             // Whether the game has files for a Mac, and one of our kind. None: it has none at all.
             "mac" => Ok(json!(install::mac(s, &self.lib, app(args)?, task)?)),

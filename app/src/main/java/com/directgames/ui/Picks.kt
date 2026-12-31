@@ -52,9 +52,8 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Which drop-down list of a menu is open (never more than one), and which groups are unfolded. */
-class Picks {
+class Picks(val unfolded: androidx.compose.runtime.snapshots.SnapshotStateMap<String, Boolean> = mutableStateMapOf()) {
     var open by mutableStateOf<String?>(null)
-    val unfolded = mutableStateMapOf<String, Boolean>()
 }
 
 val LocalPicks = staticCompositionLocalOf { Picks() }

@@ -35,6 +35,8 @@ import com.directgames.play.Hud
 import com.directgames.stores.CloudSaves
 import com.directgames.stores.StoreId
 
+private const val LONG_START = "The first start takes a few minutes"
+
 /** What lies over a running game: the start picture, the menu, the frame counter. */
 @Composable
 fun GameOverlay(a: GameActivity) = AppTheme {
@@ -66,10 +68,14 @@ fun GameOverlay(a: GameActivity) = AppTheme {
                         LinearProgressIndicator({ full }, Modifier.width(240.dp).height(6.dp), gapSize = 0.dp, drawStopIndicator = {})
                     }
                     if (a.step.isNotEmpty()) Text(a.step, color = Color.White)
+                    if (a.longStart && !a.leaving) Text(LONG_START, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                     if (!a.leaving) {
                         val first = remember { FocusRequester() }
                         FocusFirst(first, a.lost)
-                        PillButton("Cancel", Modifier.onFocusChanged { a.selected = it.hasFocus }, focus = first) { a.quit() }
+                        Row(Modifier.onFocusChanged { a.selected = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            PillButton("Cancel", focus = first) { a.quit() }
+                            if (a.skips) PillButton("Skip") { a.skip() }
+                        }
                     }
                 } else {
                     Text(problem, textAlign = TextAlign.Center, color = Color.White)
@@ -85,6 +91,7 @@ fun GameOverlay(a: GameActivity) = AppTheme {
                 }
             }
         }
+        if (a.longStart && !a.loading && !a.leaving && !a.paused && a.problem == null) Text(LONG_START, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 24.dp).background(Color(0xCC101626), RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 8.dp), color = Color.White)
         a.tuner?.let { TunerPanel(a.tunerStep, a.tunerPart, a::markGyro, a::stopMeasuring) }
         a.editor?.let { e -> DisposableEffect(Unit) { a.menuInFront(true); onDispose { a.menuInFront(false) } }; EditorPanel(e) }
         if (a.paused) {

@@ -41,6 +41,8 @@ pub fn number(n: &KVNode, path: &str) -> u64 { text(n, path).parse().unwrap_or(0
 fn yes(n: &KVNode, path: &str) -> bool { let t = text(n, path); t == "1" || t.eq_ignore_ascii_case("true") }
 fn children<'a>(n: &'a KVNode, path: &str) -> &'a [KVNode] { at(n, path).map_or(&[], |n| &n.children) }
 fn listed(csv: &str, what: &str) -> bool { csv.split(',').any(|x| x.trim().eq_ignore_ascii_case(what)) }
+/// Names of branches stand with commas or spaces between them.
+fn named(all: &str, what: &str) -> bool { all.split([',', ' ']).any(|x| x.eq_ignore_ascii_case(what)) }
 /// "" stands for every system.
 fn windows(os: &str) -> bool { os.trim().is_empty() || listed(os, "windows") }
 
@@ -70,7 +72,7 @@ pub fn branches(info: &KVNode, os: &str) -> Vec<Value> {
     let want = |branch: &str| Build { os: os.into(), branch: branch.into(), port: true };
     let serves = |branch: &str| children(info, "depots").iter().any(|d| d.name.parse::<u32>().is_ok() && want(branch).has(&text(d, "config/oslist")) && content(d, branch).is_some());
     let mut all: Vec<&KVNode> = children(info, "depots/branches").iter().filter(|b| !yes(b, "pwdrequired") && (b.name == "public" || serves(&b.name))).collect();
-    all.sort_by_key(|b| b.name != "public");
+    all.sort_by_key(|b| (b.name != "public", std::cmp::Reverse(number(b, "timeupdated"))));
     all.iter().map(|b| json!({ "name": b.name, "description": text(b, "description"), "build": text(b, "buildid") })).collect()
 }
 pub fn dlcs(info: &KVNode) -> Vec<u32> { numbers(&text(info, "extended/listofdlc")) }
@@ -174,17 +176,18 @@ impl Program { pub fn write(&self) -> Value { json!({ "name": self.name, "exe": 
 
 fn slashes(p: &str) -> String { p.replace('\\', "/").split('/').filter(|x| !x.is_empty() && *x != ".").collect::<Vec<_>>().join("/") }
 
-/// The programs for Windows on the public branch, the usual one first.
-pub fn programs(info: &KVNode, has: &HashSet<u32>) -> Vec<Program> {
+/// The programs for Windows on this branch, the usual one first; those made for it alone come before those for all.
+pub fn programs(info: &KVNode, has: &HashSet<u32>, on: &str) -> Vec<Program> {
     let mut all: Vec<(u8, Program)> = children(info, "config/launch").iter().filter_map(|e| {
         let exe = text(e, "executable");
         let branch = text(e, "config/betakey");
         let needs = number(e, "config/ownsdlc") as u32;
-        if exe.is_empty() || exe.contains("://") || !windows(&text(e, "config/oslist")) || !(branch.is_empty() || listed(&branch, "public")) || (needs > 0 && !has.contains(&needs)) { return None; }
+        if exe.is_empty() || exe.contains("://") || !windows(&text(e, "config/oslist")) || !(branch.trim().is_empty() || named(&branch, on)) || (needs > 0 && !has.contains(&needs)) { return None; }
         let kind = text(e, "type").to_lowercase();
         let usual = match kind.as_str() { "" | "default" | "none" => 0, k if k.starts_with("option") => 2, "vr" | "othervr" | "openxr" | "osvr" | "openvroverlay" => 6, "server" | "editor" | "manual" | "config" => 4, _ => 3 };
         let usual = usual + u8::from(usual == 0 && text(e, "config/osarch") == "32");
         let arguments: String = text(e, "arguments").chars().filter(|c| !c.is_control()).collect();
+        let usual = usual * 2 + u8::from(on == "public" || !named(&branch, on));
         Some((usual, Program { name: [text(e, "description"), text(e, "description_loc/english")].into_iter().find(|s| !s.is_empty()).unwrap_or_default(), exe: slashes(&exe), arguments, folder: slashes(&text(e, "workingdir")), kind }))
     }).collect();
     all.sort_by_key(|x| x.0);
@@ -305,7 +308,11 @@ pub mod tests {
 
     #[test]
     fn the_usual_program_comes_first() {
-        let p = programs(&vdf(GAME), &HashSet::new());
+        // One release brings its own program, and names stand with commas or spaces.
+        let own = vdf(r#""appinfo" { "config" { "launch" { "0" { "executable" "new.exe" } "1" { "executable" "old.exe" "config" { "betakey" "v1 v2, v3" } } "2" { "executable" "now.exe" "config" { "betakey" "public test" } } } } }"#);
+        let on = |b: &str| programs(&own, &HashSet::new(), b).into_iter().map(|p| p.exe).collect::<Vec<_>>();
+        assert_eq!((on("public"), on("v2"), on("v3"), on("v")), (vec!["new.exe".into(), "now.exe".into()], vec!["old.exe".to_string(), "new.exe".into()], vec!["old.exe".into(), "new.exe".into()], vec!["new.exe".into()]));
+        let p = programs(&vdf(GAME), &HashSet::new(), "public");
         assert_eq!(p.iter().map(|p| p.exe.as_str()).collect::<Vec<_>>(), ["bin/Game.exe", "bin32/game.exe", "editor.exe", "vr.exe"]);
         assert_eq!((p[0].arguments.as_str(), p[0].folder.as_str(), p[2].name.as_str()), ("-steam", "bin", "Editor"));
     }

@@ -22,17 +22,32 @@ object Saves {
         val date: Long get() = file.lastModified()
     }
 
-    private const val KEEP = 5
+    internal const val KEEP = 2
     private const val AUTO = " auto"
 
-    private val root get() = File(Environment.getExternalStorageDirectory(), "DirectGames/Saves")
+    internal val root get() = File(Environment.getExternalStorageDirectory(), "DirectGames/Saves")
 
     fun folder(game: GameEntry) = File(root, game.name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "").trim(' ', '.').ifEmpty { game.id })
 
-    fun list(game: GameEntry): List<Backup> = folder(game).listFiles().orEmpty().filter { it.extension.equals("zip", true) }
+    fun list(game: GameEntry): List<Backup> = list(folder(game))
+    fun list(dir: File): List<Backup> = dir.listFiles().orEmpty().filter { it.extension.equals("zip", true) }
         .map { Backup(it, it.nameWithoutExtension.endsWith(AUTO)) }.sortedByDescending { it.date }
 
     private val skip = Regex("""(^|/)(Temp|Temporary Internet Files|INetCache|INetCookies|History|CrashDumps|D3DSCache|NVIDIA|AMD|dxvk-cache|ShaderCache|GPUCache|Code Cache|Package Cache|Microsoft)(/|$)|^GOG\.com/Galaxy/""", RegexOption.IGNORE_CASE)
+
+    /**
+     * What some programs keep there and get again by themselves, by its exact place. These files are lost when a game is
+     * taken out or changes its Wine, so there is no rule for every folder called "Cache": a game may save in one.
+     */
+    private val again = Regex(
+        """^windows/(users/[^/]+/(AppData/LocalLow/[^/]+/[^/]+/((TextureDisk)?Cache-WindowsPlayer(/|$)|Player(-prev)?\.log$)""" +
+            """|AppData/LocalLow/VRChat/VRChat/Tools(/|$)""" +
+            """|AppData/Local/Rockstar Games/Social Club/(Instance \d+/)?Overlay(/|$)""" +
+            """|Documents/My Games/Rocket League/TAGame/(Cache/WebCache|Logs)(/|$)""" +
+            """|AppData/Roaming/EasyAntiCheat/.*\.log$)""" +
+            """|ProgramData/Trackmania/Cache(/|$))""", RegexOption.IGNORE_CASE)
+    /** Whether [name] in a backup is such a file. */
+    internal fun comesAgain(name: String) = again.containsMatchIn(name)
 
     /** What is worth keeping: name in the backup to file. */
     fun files(windows: File, extra: File?): Map<String, File> {
@@ -44,7 +59,7 @@ object Saves {
                     // Links lead into Wine's or the phone's own folders.
                     if (Files.isSymbolicLink(f.toPath())) continue
                     val name = f.relativeTo(dir).path
-                    if (skip.containsMatchIn(name)) continue
+                    if (skip.containsMatchIn(name) || comesAgain("$prefix/$name")) continue
                     if (f.isDirectory) walk(f) else out["$prefix/$name"] = f
                 }
             }
@@ -71,12 +86,12 @@ object Saves {
     private fun signature(files: Map<String, File>) = files.entries.joinToString("\n") { (n, f) -> "$n ${f.length()} ${f.lastModified()}" }.hashCode().toString(16) + "-" + files.size
 
     /** Makes a backup. Returns null when there is nothing to keep or nothing changed since the last one. */
-    fun backUp(game: GameEntry, automatic: Boolean): Backup? {
+    fun backUp(game: GameEntry, automatic: Boolean): Backup? = synchronized(zips) {
         val files = files(game)
         val mark = signature(files)
         val last = list(game)
-        if (files.isEmpty()) return null
-        if (automatic && last.any { runCatching { ZipFile(it.file).use { z -> z.comment } }.getOrNull() == mark }) return null
+        if (files.isEmpty()) return@synchronized null
+        if (automatic && last.any { runCatching { ZipFile(it.file).use { z -> z.comment } }.getOrNull() == mark }) return@synchronized null
         val dir = folder(game).apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(Date())
         val file = File(dir, stamp + (if (automatic) AUTO else "") + ".zip")
@@ -85,9 +100,77 @@ object Saves {
             write(files, mark, temp)
             if (!temp.renameTo(file)) throw IOException("The backup could not be written")
         } finally { temp.delete() }
-        if (automatic) list(game).filter { it.automatic }.drop(KEEP).forEach { it.file.delete() }
-        return Backup(file, automatic)
+        if (automatic) runCatching { thin(dir, keeps(dir), waiting()) }.onFailure { android.util.Log.w("DirectGames", "backups", it) }
+        Backup(file, automatic)
     }
+
+    /** One at a time writes or removes backups. */
+    private val zips = Any()
+
+    private fun automatic(f: File) = f.extension.equals("zip", true) && f.nameWithoutExtension.endsWith(AUTO)
+    private fun whole(f: File) = runCatching { ZipFile(f).use { z -> z.size() > 0 } }.getOrDefault(false)
+
+    /** So many automatic backups stay in [dir]. Games of one name share a folder; none of them pushes the other's out. */
+    private fun keeps(dir: File) = KEEP * Library.load().count { folder(it) == dir }.coerceAtLeast(1)
+    /** The backups that hold the saves of games that were taken out. */
+    private fun waiting() = keptOnes().map { File(it.optString("file")).path }.toSet()
+
+    /**
+     * Removes automatic backups in [dir] beyond the newest [keep] that can be read. Those made by hand are never
+     * removed, nor those in [waiting].
+     */
+    internal fun thin(dir: File, keep: Int, waiting: Set<String>) {
+        val all = dir.listFiles().orEmpty().filter { automatic(it) }.sortedByDescending { it.lastModified() }
+        val good = all.filter(::whole).take(keep)
+        if (good.size < keep) return
+        for (f in all) if (f !in good && f.path !in waiting && f.lastModified() <= good.last().lastModified()) f.delete()
+    }
+
+    /** Takes out of the automatic backup [zip] what is no longer put into one. The rest is read back before it takes its place. */
+    internal fun slim(zip: File) {
+        val temp = File(zip.path + ".tmp")
+        try {
+            ZipFile(zip).use { from ->
+                val (out, stay) = from.entries().asSequence().filter { !it.isDirectory }.partition { comesAgain(it.name) }
+                if (stay.isEmpty() || out.sumOf { it.compressedSize } < 1 shl 20) return
+                ZipOutputStream(temp.outputStream().buffered(1 shl 16)).use { z ->
+                    from.comment?.let(z::setComment)
+                    for (e in stay) { z.putNextEntry(ZipEntry(e.name).apply { time = e.time }); from.getInputStream(e).use { it.copyTo(z, 1 shl 16) }; z.closeEntry() }
+                }
+                ZipFile(temp).use { new ->
+                    if (new.size() != stay.size) throw IOException("The backup could not be written")
+                    for (e in stay) {
+                        val n = new.getEntry(e.name)
+                        val sum = java.util.zip.CRC32()
+                        if (n != null) new.getInputStream(n).use { i -> val b = ByteArray(1 shl 16); while (true) { val k = i.read(b); if (k < 0) break; sum.update(b, 0, k) } }
+                        if (n == null || n.size != e.size || sum.value != e.crc) throw IOException("The backup could not be written")
+                    }
+                }
+            }
+            // Its date says which is the newest.
+            if (temp.setLastModified(zip.lastModified())) temp.renameTo(zip)
+        } finally { temp.delete() }
+    }
+
+    /** Once, for the backups of versions before this one. */
+    fun tidy() {
+        val done = File(Paths.files, "backups.txt")
+        if (done.isFile) return
+        // Without the right to see files nothing can be said yet.
+        val all = root.listFiles() ?: if (!root.exists() && root.parentFile?.parentFile?.list() != null) { done.writeText("1"); return } else return
+        for (dir in all) if (dir.isDirectory && !Files.isSymbolicLink(dir.toPath())) synchronized(zips) {
+            runCatching {
+                val waiting = waiting()
+                thin(dir, keeps(dir), waiting)
+                for (f in dir.listFiles().orEmpty()) if (automatic(f) && f.path !in waiting) runCatching { slim(f) }
+            }.onFailure { android.util.Log.w("DirectGames", "backups", it) }
+        }
+        done.writeText("1")
+    }
+
+    /** The backups in [dir] that may go: not those that hold the saves of a game that was taken out. */
+    fun free(dir: File): List<Backup> = waiting().let { w -> list(dir).filter { it.file.path !in w } }
+    fun drop(which: List<Backup>) = synchronized(zips) { val w = waiting(); for (b in which) if (b.file.path !in w) b.file.delete() }
 
     fun write(files: Map<String, File>, mark: String, to: File) = ZipOutputStream(to.outputStream().buffered(1 shl 16)).use { z ->
         z.setComment(mark)

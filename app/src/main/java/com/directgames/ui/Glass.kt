@@ -85,8 +85,9 @@ fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(
     CompositionLocalProvider(LocalStays provides stays) { SameSize(content); Forget(stays) }
 }
 
-/** What a [Sheet] remembers while another one takes its place: where its list stands and the line that was used last. */
+/** What a [Sheet] remembers while another one takes its place: where its list stands, the line that was used last and the groups that are unfolded. */
 class Stay {
+    val unfolded = mutableStateMapOf<String, Boolean>()
     val place = ListPlace()
     val list = LazyListState()
     val lines = LineMemory()
@@ -330,7 +331,14 @@ val LocalFloor = staticCompositionLocalOf<Floor?> { null }
 
 /** The sheets of [floor], over everything else there. */
 @Composable
-fun Sheets(floor: Floor) = floor.pieces.forEach { p -> key(p) { Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))) { p.content() } } }
+fun Sheets(floor: Floor) {
+    val view = LocalView.current
+    floor.pieces.forEach { p -> key(p) {
+        // One that goes while nothing in it is selected leaves its picture behind: Android is not told that anything has changed.
+        DisposableEffect(Unit) { onDispose { view.invalidate() } }
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))) { p.content() }
+    } }
+}
 
 @Composable
 private fun OwnWindow(onClose: () -> Unit, content: @Composable () -> Unit) {
@@ -356,7 +364,7 @@ private fun OwnWindow(onClose: () -> Unit, content: @Composable () -> Unit) {
 
 /** A panel over the page. Always closes by touch (✕, outside) and with B; long content scrolls. */
 @Composable
-fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List<String> = emptyList(), tab: Int = 0, onTab: (Int) -> Unit = {}, /** Changes when the content does: the controller is put on it anew. */ part: Any? = null, width: Dp = 520.dp, /** Stands beside the ✕. */ action: (@Composable () -> Unit)? = null, bottom: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List<String> = emptyList(), tab: Int = 0, onTab: (Int) -> Unit = {}, /** Changes when the content does: the controller is put on it anew. */ part: Any? = null, /** Stands above the tabs. */ top: (@Composable () -> Unit)? = null, width: Dp = 520.dp, /** Stands beside the ✕. */ action: (@Composable () -> Unit)? = null, bottom: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     // The place in the code tells sheets with the same title apart.
     val stays = LocalStays.current
     val key = listOf(currentCompositeKeyHashCode, title, tab, part)
@@ -364,7 +372,7 @@ fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List
     DisposableEffect(stays) { stays.open++; onDispose { stays.open-- } }
     OwnWindow(onClose) {
         val start = remember { FocusRequester() }
-        val picks = remember(tab) { Picks() }
+        val picks = remember(tab, stay) { Picks(stay.unfolded) }
         FocusFirst(start, Triple(title, tab, part), stay.lines.focus)
         Box(Modifier.fillMaxSize().pointerInput(onClose) { detectTapGestures { onClose() } }.safeDrawingPadding().padding(12.dp), contentAlignment = if (tabs.isEmpty()) Alignment.Center else Alignment.TopCenter) {
             Column(
@@ -383,6 +391,7 @@ fun Sheet(title: String, onClose: () -> Unit, scroll: Boolean = true, tabs: List
                     if (action != null) { action(); Spacer(Modifier.width(6.dp)) }
                     Box(Modifier.size(48.dp).choice(RoundedCornerShape(50), onClick = onClose), contentAlignment = Alignment.Center) { Text("✕", color = Color.White) }
                 }
+                top?.invoke()
                 if (tabs.isNotEmpty()) TabRow(tabs, tab, keys = 1, onPick = onTab)
                 CompositionLocalProvider(LocalPicks provides picks, LocalStay provides stay, LocalLines provides stay.lines, LocalPlace provides null) {
                     val list = Modifier.weight(1f, fill = false).focusRequester(start).focusGroup()

@@ -1,7 +1,7 @@
 # Our display part (wine/winedirect.drv, the Unix side) and Wine's network list with our fixes (wine/fixes.py) for the x86-64 Linux Wine that runs under FEX: DroidDeck-Proton 11.0-19.12.
 name: fexwine
 on:
-  push: { paths: ['wine/winedirect.drv/**', 'wine/fixes.py', 'native/fexlinux/addresses.c', '.github/workflows/fexwine.yml'], branches: ['feat/eac'] }
+  push: { paths: ['wine/winedirect.drv/**', 'wine/fixes.py', 'native/fexlinux/addresses.c', '.github/workflows/fexwine.yml'], branches: ['feat/**', 'fix/**'] }
   workflow_dispatch:
 concurrency: { group: 'fexwine-${{ github.ref }}', cancel-in-progress: true }
 env:
@@ -50,6 +50,12 @@ jobs:
           gcc -shared -Wl,-Bsymbolic -Wl,-soname,nsiproxy.so -Wl,--no-as-needed -Wl,--unresolved-symbols=ignore-all '-Wl,-rpath,$ORIGIN' -s -o ../out/x86_64-unix/nsiproxy.so $N addresses.o stub/ntdll.so
           nm -D -u ../out/x86_64-unix/nsiproxy.so | grep -v GLIBC; nm -D ../out/x86_64-unix/nsiproxy.so | grep -E 'ifaddrs|unix_call_funcs'
           if nm -D -u ../out/x86_64-unix/nsiproxy.so | grep -E 'U (getifaddrs|if_nametoindex)'; then exit 1; fi
+          # Windows libraries with our fixes; the app puts them into their places.
+          make -j$(nproc) dlls/concrt140/x86_64-windows/concrt140.dll dlls/advapi32/x86_64-windows/advapi32.dll > build2.log 2>&1 || { grep -E 'error|Error|No rule' -A4 build2.log | tail -40; exit 1; }
+          mkdir -p ../out/x86_64-windows; cp dlls/concrt140/x86_64-windows/concrt140.dll ../out/x86_64-windows/; x86_64-w64-mingw32-strip --strip-debug ../out/x86_64-windows/concrt140.dll
+          grep -q 'Wine builtin DLL' ../out/x86_64-windows/concrt140.dll || tools/winebuild/winebuild --builtin ../out/x86_64-windows/concrt140.dll; grep -q 'Wine builtin DLL' ../out/x86_64-windows/concrt140.dll
+          D2=../out/x86_64-windows/advapi32.dll; cp dlls/advapi32/x86_64-windows/advapi32.dll $D2; x86_64-w64-mingw32-strip --strip-debug $D2; grep -q 'Wine builtin DLL' $D2 || tools/winebuild/winebuild --builtin $D2; grep -q 'Wine builtin DLL' $D2
+          x86_64-w64-mingw32-objdump -p ../out/x86_64-windows/concrt140.dll | grep -E 'DLL Name|_Internal_push_back'; ls -l ../out/x86_64-windows
           readelf -d ../out/x86_64-unix/winedirect.so | grep -E 'NEEDED|RUNPATH|RPATH'; nm -D -u ../out/x86_64-unix/winedirect.so | grep -v GLIBC | head -80
       - uses: actions/upload-artifact@v4
         with: { name: fexwine, path: out }

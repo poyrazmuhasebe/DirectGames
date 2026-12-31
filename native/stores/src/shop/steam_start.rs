@@ -4,7 +4,7 @@
 //! The recipes are Bannerlator's (RealSteamLauncher, GoldbergPatcher), proven there; GPL-3.0. The
 //! agent descends from WinNative (GPL-3.0), Goldberg is gbe_fork (LGPL-3.0). Both are loaded on demand.
 
-use super::{find, parts, says, Res, Start, Task};
+use super::{find, parts, says, steam_browser, Res, Start, Task};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
@@ -71,8 +71,13 @@ pub fn offline_ready(prefix: &Path, id: u64, app: u32) -> bool {
 
 /// `offline`: with what Steam's client has kept, and without its servers.
 pub fn lite(start: &mut Start, me: &Account, game: &Game, social: bool, port: Option<u16>, task: &dyn Task) -> Res<()> {
-    let mut client = parts::get("steamlite", "SteamLite", &start.parts, task)?;
     let offline = start.options.get("offline").and_then(Value::as_str) == Some("on");
+    // Without a connection the browser would have nothing to show.
+    fs::create_dir_all(&start.prefix)?;
+    let browser = !offline && steam_browser::asked(&programs(&start.folder, &start.exe), &start.prefix.join("steam-browser.json"));
+    // SteamLite with the way to Steam's browser is only for the games that ask for it; the others keep theirs.
+    let with = if browser { match parts::get(steam_browser::LITE, "SteamLite", &start.parts, task) { Ok(c) => Some(c), Err(e) => { task.check()?; eprintln!("SteamLite with the browser: {e}"); None } } } else { None };
+    let mut client = match with { Some(c) => c, None => parts::get("steamlite", "SteamLite", &start.parts, task)? };
     // An older SteamLite would go on line all the same.
     let knows = |c: &Path| fs::read(c.join("steam.exe")).is_ok_and(|b| b.windows(16).any(|w| w == b"WN_STEAM_OFFLINE"));
     if offline && !knows(&client) {
@@ -105,7 +110,9 @@ pub fn lite(start: &mut Start, me: &Account, game: &Game, social: bool, port: Op
     let manifest = |app: u32, title: &str| {
         let line = |k: &str, v: &str| format!("\t\"{k}\"\t\t\"{}\"\n", quoted(v));
         let block = |k: &str, inside: String| format!("\t\"{k}\"\n\t{{\n{inside}\t}}\n");
-        let words = format!("\t{}", line("language", &game.language));
+        let mut words = format!("\t{}", line("language", &game.language));
+        // Another release than the public one, and Steam's client is to know: else it takes the game for out of date.
+        if let Some(b) = start.options.get("branch").and_then(Value::as_str).filter(|b| app == game.app && !b.is_empty()) { words += &format!("\t{}", line("BetaKey", b)); }
         ["\"AppState\"\n{\n".into(), line("appid", &app.to_string()), line("universe", "1"), line("LauncherPath", &format!("{STEAM}\\steam.exe")), line("name", title), line("StateFlags", "4"), line("installdir", &folder),
             line("LastOwner", &me.id.to_string()), block("InstalledDepots", String::new()), block("UserConfig", words.clone()), block("MountedConfig", words), "}\n".into()].concat()
     };
@@ -124,8 +131,13 @@ pub fn lite(start: &mut Start, me: &Account, game: &Game, social: bool, port: Op
     let _ = fs::create_dir_all(events(start));
     let others = others(&start.folder, program.rsplit('\\').next().unwrap_or_default());
 
+    // A game that can do without must not wait for Valve's server.
+    let browser = if browser { match steam_browser::get(&client, &start.parts, task) { Ok(b) => b, Err(e) => { task.check()?; { eprintln!("Steam's browser: {e}"); None } } } } else { None };
+    if let Some(b) = &browser { link_all(&b.join("bin"), &steam.join("bin"), Path::new(""))?; }
+
     let mut env = |k: &str, v: String| start.env.push((k.into(), v));
     env("PROTON_DISABLE_LSTEAMCLIENT", "1".into());
+    if browser.is_some() { env("WN_STEAM_BROWSER", "1".into()); }
     env("WN_STEAM_TOKEN", me.token.clone());
     env("WN_STEAM_USERNAME", me.name.clone());
     env("WN_STEAM_STEAMID", me.id.to_string());
@@ -192,8 +204,16 @@ fn starter(folder: &Path, exe: &Path) -> PathBuf {
 
 /// The game's other programs, without those that only help or install.
 fn others(folder: &Path, program: &str) -> Vec<String> {
+    let names: std::collections::BTreeSet<String> = exes(folder).into_iter().filter_map(|p| Some(p.file_name()?.to_string_lossy().to_string())).collect();
+    names.into_iter().filter(|n| n.to_lowercase() != program.to_lowercase() && !n.contains([';', ','])).take(24).collect()
+}
+
+/// What may be the game itself: the program that is started, and those the starter may lead to.
+fn programs(folder: &Path, exe: &Path) -> Vec<PathBuf> { let mut all = vec![exe.to_path_buf()]; all.extend(exes(folder).into_iter().filter(|p| p != exe).take(24)); all }
+
+fn exes(folder: &Path) -> std::collections::BTreeSet<PathBuf> {
     const NOT: [&str; 17] = ["crash", "report", "setup", "install", "unins", "redist", "vc_", "vcredist", "dotnet", "directx", "dxweb", "helper", "subprocess", "webhelper", "updat", "easyanticheat", "beservice"];
-    fn go(d: &Path, deep: u8, left: &mut u32, out: &mut std::collections::BTreeSet<String>) {
+    fn go(d: &Path, deep: u8, left: &mut u32, out: &mut std::collections::BTreeSet<PathBuf>) {
         let mut folders = Vec::new();
         for e in fs::read_dir(d).into_iter().flatten().flatten() {
             if *left == 0 { return; }
@@ -201,7 +221,7 @@ fn others(folder: &Path, program: &str) -> Vec<String> {
             let n = e.file_name().to_string_lossy().to_string();
             match e.file_type() {
                 Ok(t) if t.is_dir() => folders.push(e.path()),
-                Ok(t) if t.is_file() && n.to_lowercase().ends_with(".exe") => { out.insert(n); }
+                Ok(t) if t.is_file() && n.to_lowercase().ends_with(".exe") => { out.insert(e.path()); }
                 _ => {}
             }
         }
@@ -210,7 +230,7 @@ fn others(folder: &Path, program: &str) -> Vec<String> {
     let mut out = Default::default();
     // Unreal's games lie three folders down. A game of very many files is not read to its end.
     go(folder, 3, &mut 6000, &mut out);
-    out.into_iter().filter(|n| { let l = n.to_lowercase(); l != program.to_lowercase() && !n.contains([';', ',']) && !NOT.iter().any(|x| l.contains(x)) }).take(24).collect()
+    out.into_iter().filter(|p| { let l = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase(); !NOT.iter().any(|x| l.contains(x)) }).collect()
 }
 
 /// Sets one value in Steam's text format, making the blocks on the way when they are missing.
@@ -498,6 +518,35 @@ mod tests {
         // A second start changes nothing and does not fail.
         lite(&mut s, &me, &g, true, None, &Quiet::default()).unwrap();
         assert_eq!(fs::read_to_string(steam.join("userdata/77/config/localconfig.vdf")).unwrap(), own);
+    }
+
+    #[test]
+    fn steams_browser_only_for_the_game_that_asks() {
+        let (mut s, g, d) = game();
+        let me = Account { name: "player".into(), id: 76561197960265728 + 77, token: "secret".into() };
+        // It comes with a SteamLite of its own; the games that do not ask keep theirs.
+        for n in ["steam.exe", "steamclient64.dll", "CommonFilesSteam/steamservice.dll"] { let f = d.join("parts/steamlite-browser").join(n); fs::create_dir_all(f.parent().unwrap()).unwrap(); fs::write(f, "with browser").unwrap(); }
+        fs::copy(d.join("parts/steamlite.json"), d.join("parts/steamlite-browser.json")).unwrap();
+        let agent = d.join("prefix/drive_c/Program Files (x86)/Steam/steam.exe");
+        fs::write(d.join("parts/steamlite-browser/browser.json"), r#"{"files":[{"url":"http://127.0.0.1:9/a","sha256":"aa","bytes":1}]}"#).unwrap();
+        fs::create_dir_all(d.join("parts/steambrowser/bin/cef/cef.win64")).unwrap();
+        fs::write(d.join("parts/steambrowser/bin/cef/cef.win64/steamwebhelper.exe"), "helper").unwrap();
+        fs::write(d.join("parts/steambrowser/ready"), "aa").unwrap();
+        let (helper, on) = (d.join("prefix/drive_c/Program Files (x86)/Steam/bin/cef/cef.win64/steamwebhelper.exe"), ("WN_STEAM_BROWSER".to_string(), "1".to_string()));
+        lite(&mut s, &me, &g, true, None, &Quiet::default()).unwrap();
+        assert!(!helper.exists() && !s.env.contains(&on));
+        assert_eq!(fs::read_to_string(&agent).unwrap(), "steamlite/steam.exe");
+        // The starter does not ask, the game behind it does.
+        fs::write(d.join("game/Real.exe"), "MZ STEAMHTMLSURFACE_INTERFACE_VERSION_005").unwrap();
+        s.env.clear();
+        lite(&mut s, &me, &g, true, None, &Quiet::default()).unwrap();
+        assert!(fs::read_to_string(&helper).unwrap() == "helper" && s.env.contains(&on));
+        assert_eq!(fs::read_to_string(&agent).unwrap(), "with browser");
+        // What cannot be loaded does not keep the game from starting.
+        fs::remove_file(d.join("parts/steambrowser/ready")).unwrap();
+        s.env.clear();
+        lite(&mut s, &me, &g, true, None, &Quiet::default()).unwrap();
+        assert!(!s.env.contains(&on));
     }
 
     #[test]

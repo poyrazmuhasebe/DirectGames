@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import com.K1rAQu.Machlator.MacBundles
 import com.K1rAQu.Machlator.MachlatorJni
 import com.K1rAQu.Machlator.Rumble
+import com.K1rAQu.Machlator.SteamOffline
 import com.K1rAQu.Machlator.TextPrompts
 import com.K1rAQu.Machlator.UiForms
 import com.directgames.core.Components
@@ -184,6 +185,7 @@ class MacScreen : PlayScreen() {
         val own = GameEntry.ratio(game?.shape)
         val to = if (own != null) { if (w > h * own) (h * own).roundToInt() to h else w to (w / own).roundToInt() } else if (k == null) w to h else (pw * k).roundToInt() to (ph * k).roundToInt()
         for (v in listOf(view, glass)) v.layoutParams = v.layoutParams.apply { width = to.first; height = to.second }
+        view.post { if (view.width > 0) input.place() }
     }
     /** See [GameActivity.size]. */
     fun size(v: String?) { keep { it.copy(size = v) }; com.directgames.ui.Toast.makeText(this, "Counts from the next start of the game", com.directgames.ui.Toast.LENGTH_LONG).show() }
@@ -198,9 +200,11 @@ class MacScreen : PlayScreen() {
         thread(name = "mac-game") {
             try {
                 val b = app?.let { MacBundles.inspect(it) } ?: throw java.io.IOException("The game's files are missing")
-                MachlatorJni.load(Mac.dir)
+                val intel = Mac.intel(b)
+                MachlatorJni.load(Mac.dir, intel)
                 loaded = true
-                ui.post { focus() }
+                if (intel) MachlatorJni.nativeSetIntelLibraries(Mac.old.path)
+                ui.post { focus(); hide() }
                 val e = MachlatorJni
                 e.nativeSetFpsLimit(limit)
                 e.nativeSetGameScreenRate(modes.maxOfOrNull { it.refreshRate } ?: hz)
@@ -219,13 +223,14 @@ class MacScreen : PlayScreen() {
                 val steam = intent.getBooleanExtra("steam", false)
                 if (steam) { for ((k, v) in MacSteam.environment(entry)) android.system.Os.setenv(k, v, true); MacSteam.hold(applicationContext) }
                 // A game of one's own library that finds no Steam is to start all the same.
-                e.nativeSetSteamDrmFree(!steam && entry.origin != null)
+                e.nativeSetSteamDrmFree(!steam && entry.origin != null, intent.getLongExtra("player", 0), SteamOffline.language(java.util.Locale.getDefault()))
                 e.nativeSetHdrOutput(false)
                 e.nativeSetGameGamepad(true)
                 e.nativeSetMacAddress(Mac.network)
                 e.nativeSetHostNet(true)
                 e.nativeSetSocName(Phone.current.shortName)
-                Cores.plan(entry)?.let { p -> e.nativeSetCpuAffinity(p.cores.fold(0L) { m, c -> m or (1L shl c) }) }
+                // The small cores need up to four times as long to keep an Intel processor's order of memory, the large ones nothing (measured with core/MacSpeed).
+                (if (intel) Cores.plan(entry, limit = 0) else Cores.plan(entry))?.let { p -> e.nativeSetCpuAffinity(p.cores.fold(0L) { m, c -> m or (1L shl c) }) }
                 Rumble.to = { strong, weak, ms -> ui.post { if (inGame) pads?.vibrate(0, strong * 257, weak * 257, ms) } }
                 e.nativeSetVibrator(true)
                 e.attachUrlOpener(this)
@@ -266,12 +271,15 @@ class MacScreen : PlayScreen() {
         if (leaving) return
         release()
         menu = false; leaving = true
+        hide()
         hudOn = false
         ui.postDelayed({ gone("closed by the user, stopped", null) }, PATIENCE + 6_000)
         thread(name = "mac-quit") {
             val t = System.currentTimeMillis()
             fun since() = System.currentTimeMillis() - t
             var done = false
+            // A game may take the whole process with it when it leaves.
+            Mac.ended(frames, "closed by the user", null)
             if (alive) runCatching {
                 MachlatorJni.nativeRequestQuit()
                 while (!over && since() < PATIENCE && MachlatorJni.nativeQuitState() != 2) Thread.sleep(50)
@@ -370,6 +378,14 @@ class MacScreen : PlayScreen() {
 
     override val gameView: View get() = view
     override fun closeMenu() = close()
+    override val deck get() = Deck.of(game?.deck)
+    override fun deck(all: List<Big>) = keep { it.copy(deck = Deck.text(all)) }
+    override var secondOwn: String?
+        get() = game?.second
+        set(v) = keep { it.copy(second = v) }
+    override fun pad(s: PadState?) { if (inGame || s == null) pads?.screen(s) }
+    override fun typeHere() = keyboard()
+    override fun point(flags: Int, x: Float, y: Float, wheel: Int) { if (alive) { arrow.used = true; input.pointer(flags, x, y, wheel) } }
     override val busy get() = loading || leaving || asked != null || editor != null
     override val art get() = game?.let { it.art.takeIf { f -> f.isFile } ?: it.picture() }
     private var fps = 0f
@@ -480,6 +496,11 @@ class MacScreen : PlayScreen() {
     override fun onPause() { super.onPause(); front = false; release(); focus() }
     /** Most games pause by themselves when their window is no longer the one in front. */
     private fun focus() { if (alive) MachlatorJni.nativeSetAppFocused(front) }
+    private var hidden = false
+    /** Out of sight it is silent and stands still, as Windows games are. One that is ending is left its last pictures. */
+    private fun hide() { if (alive) MachlatorJni.nativeSetScreenHidden(when { !hidden -> MachlatorJni.HIDDEN_NO; leaving -> MachlatorJni.HIDDEN_ENDING; loading -> MachlatorJni.HIDDEN_SILENT; else -> MachlatorJni.HIDDEN_STILL }) }
+    override fun onStop() { super.onStop(); hidden = true; hide() }
+    override fun onStart() { super.onStart(); hidden = false; hide() }
     override fun onTrimMemory(level: Int) { super.onTrimMemory(level); if (alive) MachlatorJni.nativeTrimMemory(level) }
 
     override fun onDestroy() {
@@ -577,7 +598,8 @@ class MacScreen : PlayScreen() {
     private fun hasKeys() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.let { d -> !d.isVirtual && d.isExternal && d.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC } == true }
     private fun hasMouse() = InputDevice.getDeviceIds().any { InputDevice.getDevice(it)?.let { d -> !d.isVirtual && d.sources and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE } == true }
 
-    private val finger = Touch({ f, x, y, w -> if (alive) input.pointer(f, x, y, w) }, { ms, then -> ui.postDelayed(then, ms) }) { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
+    private val touched = Unhurried({ f, x, y, w -> if (alive) input.pointer(f, x, y, w) }, { ms, then -> ui.postDelayed(then, ms) })
+    private val finger = Touch(touched::take, { ms, then -> ui.postDelayed(then, ms) }) { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
 
     private fun touch(e: MotionEvent) {
         if (!inGame) return

@@ -8,6 +8,8 @@ import kotlin.math.ln
 enum class DirectX(val title: String, val usual: String, vararg val choices: Pair<String, String>) {
     ASYNC("Async shaders", "on"),
     CACHE("Async shader cache", "on"),
+    /** Not only for DirectX, see [Shaders]. */
+    PREPARE("Prepare shaders", "on"),
     CAP("DXVK frame rate cap", "0", "0" to "Off", "30" to "30", "40" to "40", "45" to "45", "60" to "60", "90" to "90", "120" to "120"),
     FILTER("Anisotropic filtering", "0", "0" to "Game default", "2" to "2x", "4" to "4x", "8" to "8x", "16" to "16x"),
     SHARP("Texture sharpness", "0", "0" to "Game default", "auto" to "Auto", "-0.25" to "Sharper (-0.25)", "-0.5" to "Sharper (-0.5)", "-0.75" to "Sharper (-0.75)", "-1.0" to "Sharpest (-1.0)"),

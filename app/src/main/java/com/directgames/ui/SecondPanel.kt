@@ -37,7 +37,11 @@ import com.directgames.R
 import com.directgames.core.Look
 import com.directgames.core.Lossless
 import com.directgames.core.Settings
+import com.directgames.play.Big
+import com.directgames.play.PadState
 import com.directgames.play.SecondScreen
+import com.directgames.play.Touch
+import com.directgames.stores.StoreId
 import com.winlator.star.widget.HudMetrics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -48,7 +52,10 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** The pages of the other screen, as Settings.secondPage keeps them. */
-object SecondPage { const val NUMBERS = 0; const val MENU = 1; /** The console's own second screen. */ const val GAME = 2 }
+object SecondPage { const val NUMBERS = 0; const val MENU = 1; /** The console's own second screen. */ const val GAME = 2; /** Steam or GOG, for their games. */ const val STORE = 3
+    /** The user's big buttons; a touchpad with a keyboard; a controller. */
+    const val KEYS = 4; const val BOARD = 5; const val PAD = 6
+}
 
 private val CARD = RoundedCornerShape(14.dp)
 private val GAP = 8.dp
@@ -77,10 +84,34 @@ interface Beside {
     @Composable fun MenuHere(modifier: Modifier)
     /** What lies on the other screen, one of [SecondPage]. */
     var page: Int
-        get() = Settings.secondPage.coerceIn(0, 1)
+        get() = Settings.secondPage.takeIf { it in pages } ?: SecondPage.NUMBERS
         set(v) { Settings.secondPage = v }
+    /** All that can lie there, in the order of the buttons for them. */
+    val pages: List<Int> get() = listOfNotNull(SecondPage.GAME.takeIf { twin }, SecondPage.NUMBERS, SecondPage.MENU, SecondPage.KEYS.takeIf { deck != null }, SecondPage.BOARD.takeIf { deck != null }, SecondPage.PAD.takeIf { padHere }, SecondPage.STORE.takeIf { shop != null })
+    /** The big buttons, for what knows keys and a mouse. */
+    val deck: List<Big>? get() = null
+    fun deck(all: List<Big>) {}
+    /** Everything that is held there now. */
+    fun hold(acts: Set<Int>) {}
+    /** Letters that no key of a keyboard has. */
+    fun write(text: String) {}
+    /** The phone's own keyboard is wanted. */
+    fun typeHere() {}
+    /** No controller is connected. */
+    val noPad: Boolean get() = false
+    /** There can be one on the screen. */
+    val padHere: Boolean get() = false
+    fun pad(s: PadState?) {}
+    val pointer: Touch? get() = null
+    /** The store of the game, with a page of its own there. */
+    val shop: StorePage? get() = null
     /** The console has two screens itself: the lower one can lie there. */
     val twin: Boolean get() = false
+    /** What this game does with the other screen; null = as in the app. */
+    var secondOwn: String?
+        get() = null
+        set(_) {}
+    fun useSecond(v: String?) {}
     /** The tab of the menu that opens next. */
     fun leaf(tab: String) { Settings.menuTab = when (tab) { "Frames" -> 1; "Picture" -> 2; else -> 0 } }
     /** What can be changed with one touch, beside the volume; [more] opens a tab of the menu. */
@@ -123,11 +154,17 @@ private fun BoxScope.Panel(a: Beside, asleep: Boolean, game: Boolean) {
             val page = if (a.menu) SecondPage.MENU else a.page
             fun go(to: Int) { if (to != SecondPage.MENU && a.menu) a.closeMenu(); a.picks.open = null; a.page = to }
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // At the top: below it would be hit while typing and with the thumbs.
+                PanelBar(page, { go(it) }, { a.second.swap() }, a.shop?.place?.store, a.pages) { if (a.menu) a.closeMenu(); a.second.sleep(true) }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val shop = a.shop
                     if (page == SecondPage.MENU) a.MenuHere(Modifier.fillMaxSize())
+                    else if (page == SecondPage.STORE && shop != null) StoreBeside(shop, Modifier.fillMaxSize())
+                    else if (page == SecondPage.KEYS && a.deck != null) DeckPage(a.deck.orEmpty(), a::hold) { a.deck(it) }
+                    else if (page == SecondPage.BOARD) a.pointer?.let { BoardPage(it, a::hold, a::write, a::typeHere) }
+                    else if (page == SecondPage.PAD) PadPage(a::pad) { go(SecondPage.MENU) }
                     else NumbersPage(a) { tab -> a.leaf(tab); go(SecondPage.MENU) }
                 }
-                PanelBar(page, { go(it) }, { a.second.swap() }, a.twin) { if (a.menu) a.closeMenu(); a.second.sleep(true) }
             }
         }
     }
@@ -136,12 +173,18 @@ private fun BoxScope.Panel(a: Beside, asleep: Boolean, game: Boolean) {
 /** In every menu, once there is another screen. */
 @Composable
 fun SecondLines(a: Beside) {
-    if (a.second.there) Pick("Second screen", listOf(Option("Automatic", SecondScreen.AUTO), Option("On", SecondScreen.ON), Option("Off", SecondScreen.OFF)), Settings.second) { a.second.choose(it) }
+    if (a.second.there) GameSecondPick(a.secondOwn) { a.useSecond(it) }
     if (a.second.open) Line("Swap screens") { a.second.swap() }
 }
 
+internal val SECONDS = listOf(Option("Automatic", SecondScreen.AUTO), Option("On", SecondScreen.ON), Option("Off", SecondScreen.OFF))
+
+/** For one game. */
 @Composable
-internal fun PanelBar(page: Int, onPage: (Int) -> Unit, onSwap: () -> Unit, twin: Boolean = false, onSleep: () -> Unit) {
+internal fun GameSecondPick(now: String?, set: (String?) -> Unit) = Pick("Second screen", listOf(Option<String?>("As in the app", null, SECONDS.first { it.value == Settings.second }.name)) + SECONDS.map { Option<String?>(it.name, it.value) }, now) { set(it) }
+
+@Composable
+internal fun PanelBar(page: Int, onPage: (Int) -> Unit, onSwap: () -> Unit, store: StoreId? = null, pages: List<Int> = listOfNotNull(SecondPage.NUMBERS, SecondPage.MENU, SecondPage.STORE.takeIf { store != null }), onSleep: () -> Unit) {
     val shape = RoundedCornerShape(28.dp)
     @Composable fun RowScope.button(picture: Int, name: String, on: Boolean, act: () -> Unit) = Box(
         Modifier.weight(1f).fillMaxHeight().choice(RoundedCornerShape(24.dp)) { act() }.semantics { contentDescription = name }
@@ -149,9 +192,18 @@ internal fun PanelBar(page: Int, onPage: (Int) -> Unit, onSwap: () -> Unit, twin
         contentAlignment = Alignment.Center,
     ) { Image(painterResource(picture), null, Modifier.size(24.dp).alpha(if (on) 1f else 0.7f)) }
     Row(Modifier.fillMaxWidth().height(56.dp).glass(shape).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (twin) button(R.drawable.twin, "Nintendo DS", page == SecondPage.GAME) { onPage(SecondPage.GAME) }
-        button(R.drawable.numbers, "Performance", page == SecondPage.NUMBERS) { onPage(SecondPage.NUMBERS) }
-        button(R.drawable.sliders, "Settings", page == SecondPage.MENU) { onPage(SecondPage.MENU) }
+        for (p in pages) {
+            val (picture, name) = when (p) {
+                SecondPage.GAME -> R.drawable.twin to "Nintendo DS"
+                SecondPage.MENU -> R.drawable.sliders to "Settings"
+                SecondPage.KEYS -> R.drawable.tiles to "Buttons"
+                SecondPage.BOARD -> R.drawable.keyboard to "Keyboard and mouse"
+                SecondPage.PAD -> R.drawable.gamepad to "Controller"
+                SecondPage.STORE -> (store?.picture ?: continue) to store.title
+                else -> R.drawable.numbers to "Performance"
+            }
+            button(picture, name, page == p) { onPage(p) }
+        }
         button(R.drawable.swap, "Swap screens", false, onSwap)
         button(R.drawable.moon, "Off", false, onSleep)
     }

@@ -84,7 +84,7 @@ data class GraphicsCard(val maker: Maker, val number: String, val title: String)
 
         fun of(id: String?) = all.firstOrNull { it.id == id }
         /** What [game] sees; without one, all games. Null: the chip itself. */
-        fun of(game: GameEntry?) = of(game?.card ?: Settings.card)
+        fun of(game: GameEntry?) = of(game?.card ?: Settings.card.ifEmpty { null } ?: game?.let { Fixes.card(Fixes.of(it)) })
 
         /**
          * All of it for DXVK as a file, which every version reads; the variable only those from 2.5 on. A file of the

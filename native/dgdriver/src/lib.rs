@@ -48,6 +48,8 @@ pub static OPENER: std::sync::OnceLock<unsafe extern "C" fn(*const c_char) -> *m
 pub struct Driver {
     pub gipa: vk::PFN_vkGetInstanceProcAddr,
     pub how: String,
+    /// Opened by us from its file, not through Android.
+    pub file: bool,
 }
 
 const PHONE_VULKAN: &str = "/system/lib64/libvulkan.so";
@@ -113,7 +115,7 @@ pub fn open(source: &Source) -> Result<Driver, OpenError> {
             }
             // SAFETY: the exported symbol has this signature by the Vulkan specification.
             let gipa = unsafe { std::mem::transmute::<*mut c_void, vk::PFN_vkGetInstanceProcAddr>(f) };
-            Ok(Driver { gipa, how: format!("phone driver through {PHONE_VULKAN}") })
+            Ok(Driver { gipa, how: format!("phone driver through {PHONE_VULKAN}"), file: false })
         }
         Source::File(path) => {
             if !path.is_file() {
@@ -143,7 +145,7 @@ fn open_module(path: &Path) -> Result<Driver, OpenError> {
                 // SAFETY: both have these signatures by the loader's specification.
                 unsafe {
                     std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*mut u32) -> c_int>(agree)(&mut version);
-                    return Ok(Driver { gipa: std::mem::transmute::<*mut c_void, vk::PFN_vkGetInstanceProcAddr>(f), how: format!("Linux driver {} opened directly", path.display()) });
+                    return Ok(Driver { gipa: std::mem::transmute::<*mut c_void, vk::PFN_vkGetInstanceProcAddr>(f), how: format!("Linux driver {} opened directly", path.display()), file: true });
                 }
             }
         }
@@ -166,7 +168,7 @@ fn open_module(path: &Path) -> Result<Driver, OpenError> {
         }
         let gipa = (*device).get_instance_proc_addr
             .ok_or_else(|| OpenError::NotADriver("no entry point".into()))?;
-        Ok(Driver { gipa, how: format!("driver file {} opened directly", path.display()) })
+        Ok(Driver { gipa, how: format!("driver file {} opened directly", path.display()), file: true })
     }
 }
 

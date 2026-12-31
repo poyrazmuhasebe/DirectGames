@@ -32,11 +32,11 @@ Wine for Linux finds controllers through SDL: `native/dgpads`, built for x86-64 
 Android refuses apps two questions that glibc and Wine ask for the list of network cards. Wine's part for it
 (`nsiproxy.so`) then broke down in the middle of a request, and every program that had asked waited for ever: Steam at
 its start, on phones that keep strictly to the rules (SELinux enforcing). `addresses.c` asks the way Android allows, and
-`wine/fixes.py` does the rest, as in the app's other Wines. `fexwine.yml` builds it; the app brings it itself
-(`app/src/main/text/linux/nsiproxy.so`, run 52546264276) and puts it into the package it has fetched.
+`wine/fixes.py` does the rest, as in the app's other Wines. `fexwine.yml` builds it.
 
 ## The package
 
 `pack.sh` (workflow `linuxpack`) puts Wine, the small Linux and FEX into one file, which the app fetches when the first
 game of this kind is started (`core/EasyAntiCheat.kt`). `drv/` holds the Windows side of our display and sound parts as
-they are in the app's other x86-64 Wine (`wine/winedirect.drv`, The412Banner/directaudio).
+they are in the app's other x86-64 Wine (`wine/winedirect.drv`, The412Banner/directaudio). The driver is Banners-AIO for
+Linux; it can do what Halo Infinite's indirect jobs need (Banners-Turnip, `patches/dgc/SOURCE`).

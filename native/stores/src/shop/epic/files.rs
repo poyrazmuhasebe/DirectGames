@@ -146,16 +146,16 @@ impl Epic {
     }
 
     /// Whether there is a version for a Mac, and one for ARM; None = there is none at all.
-    pub(super) fn mac(&self, game: &Owned) -> Res<Option<bool>> {
+    pub(super) fn mac(&self, game: &Owned) -> Res<Option<&'static str>> {
         if game.data["needs"] == "ea" { return Ok(None); }
         let Some(b) = self.build(&Item { mac: true, ..item(game) })? else { return Ok(None) };
         let names = crate::shop::mac_programs(b.list.files.iter().filter(|f| f.link.is_empty()).map(|f| (f.filename.as_str(), f.file_size())));
-        let Some(p) = names.first().and_then(|n| b.list.files.iter().find(|f| f.filename == *n)).and_then(|f| f.parts.first()) else { return Ok(Some(false)) };
-        let Some(c) = b.list.unique_chunks.iter().find(|c| c.guid == p.guid) else { return Ok(Some(false)) };
+        let Some(p) = names.first().and_then(|n| b.list.files.iter().find(|f| f.filename == *n)).and_then(|f| f.parts.first()) else { return Ok(Some("")) };
+        let Some(c) = b.list.unique_chunks.iter().find(|c| c.guid == p.guid) else { return Ok(Some("")) };
         let mut wrong = says("The connection broke off");
         for h in &b.hosts {
             match send(client().get(format!("{h}/{}", c.path(&b.list.chunk_dir))).header("User-Agent", USER_AGENT)) {
-                Ok(Ok(a)) => if let Some(all) = a.bytes().ok().and_then(|x| crate::store_dl::epic::chunk::open(&x, c.verifiable_sha1()).ok()) { return Ok(Some(crate::shop::arm(all.get(p.offset as usize..).unwrap_or_default()).unwrap_or(false))); },
+                Ok(Ok(a)) => if let Some(all) = a.bytes().ok().and_then(|x| crate::store_dl::epic::chunk::open(&x, c.verifiable_sha1()).ok()) { return Ok(Some(crate::shop::mac_cpu(all.get(p.offset as usize..).unwrap_or_default()).unwrap_or(""))); },
                 Ok(Err(r)) => wrong = refusal(&r),
                 Err(w) => wrong = w,
             }

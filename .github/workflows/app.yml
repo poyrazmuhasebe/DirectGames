@@ -6,6 +6,12 @@ on:
   # Suggestions from others: built and tested without any secret. pr-test.yml makes the app to try out of it.
   pull_request:
     paths: ['app/**', 'native/**', '*.gradle.kts', 'gradle*', '.github/workflows/app.yml']
+  # bot-fix.yml
+  workflow_call:
+    inputs:
+      version_code: { type: string, default: '' }
+    secrets:
+      GRADLE_ENCRYPTION_KEY: { required: false }
   workflow_dispatch:
     inputs:
       small:
@@ -26,6 +32,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Another version code
+        if: inputs.version_code
+        env: { CODE: '${{ inputs.version_code }}' }
+        run: |
+          [[ $CODE =~ ^[0-9]{1,6}$ ]]
+          sed -i -E "s/^( *versionCode = )[0-9]+/\1$CODE/" app/build.gradle.kts; grep "versionCode = $CODE" app/build.gradle.kts
 
       # The finished native libraries are kept under a hash of their source: unchanged source, no build.
       - name: Finished native parts

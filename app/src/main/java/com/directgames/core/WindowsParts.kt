@@ -20,6 +20,8 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
     VCRUN2012("Visual C++ 2012", "vcrun2012", 13741568L, "mfc110"),
     VCRUN2013("Visual C++ 2013", "vcrun2013", 13710880L, "mfc120"),
     VCRUN2022("Visual C++ 2015-2022", "vcrun2022", 39589160L, "mfc140"),
+    // Wine's own lacks what goes through a list that several threads use; for the games that do (Halo Infinite). 64-bit only.
+    CONCRT("Visual C++ ConcRT", "concrt140", 25635768L, "concrt140"),
     // The version our Wine asks for (dlls/mscoree/metahost.c).
     DOTNET(".NET, XNA", "dotnet", 39590692L, "a16606ef0724202e6a6848ece6e0cbba64d11e2f11aefe744af1d93c6d9f99bb"),
     // NVIDIA's own installer. Older games bring only the part that looks for the rest.
@@ -36,8 +38,8 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
         VCRUN2013 -> listOf(
             Installer("system32", "https://download.visualstudio.microsoft.com/download/pr/10912041/cee5d6bca2ddbcd039da727bf4acb48a/vcredist_x64.exe", "a4bba7701e355ae29c403431f871a537897c363e215cafe706615e270984f17c"),
             Installer("syswow64", "https://download.visualstudio.microsoft.com/download/pr/10912113/5da66ddebb0ad32ebd4b922fd82e8e25/vcredist_x86.exe", "53b605d1100ab0a88b867447bbf9274b5938125024ba01f5105a9e178a3dcdbd"))
-        VCRUN2022 -> listOf(
-            Installer("system32", "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe", "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b"),
+        CONCRT -> listOf(NEWEST)
+        VCRUN2022 -> listOf(NEWEST,
             Installer("syswow64", "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe", "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64"))
         else -> emptyList()
     }
@@ -83,7 +85,7 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
                 if (this == PHYSX) physX(file) else file.inputStream().use { Archive.unpack(it, dir) }
             } else {
                 Wipe.folder(dir)
-                for (i in installers) { get(i.url, i.sha256); take(file.readBytes(), sha256, File(dir, i.folder)) }
+                for (i in installers) { get(i.url, i.sha256); take(file.readBytes(), sha256, File(dir, i.folder), if (this == CONCRT) 1 else 3) }
             }
             File(dir, "ready").writeText("1")
         } finally { file.delete() }
@@ -106,6 +108,8 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
         /** A game that brings PhysX's loader but not the rest needs it from Windows. */
         internal fun asksPhysX(there: Set<String>) = listOf("", "64").any { "physxloader$it.dll" in there && "physxcore$it.dll" !in there }
 
+        private val NEWEST = Installer("system32", "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe", "cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b")
+
         private const val MONO = "wine-mono-10.4.1"
 
         /** One copy for all games; each game's Windows is told where it lies. */
@@ -127,21 +131,43 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
             // A game may be no .NET program itself but load a helper that is one (Hades, its error reporter).
             // Only one that another file asks for by name: what merely lies there may never be used.
             val net = ExeInfo.isDotNet(exe) || named.any { (n, i) -> NET in i && n in all }
-            return all.filter { it !in there }.mapNotNull { n -> bringing(n)?.takeIf { it != DOTNET && (it == DIRECT3D || it == ICU || !has(n)) } }.toSet() + setOfNotNull(DOTNET.takeIf { net }, PHYSX.takeIf { asksPhysX(there) })
+            return all.filter { it !in there && it != CONCRT_DLL }.mapNotNull { n -> bringing(n)?.takeIf { it != DOTNET && (it == DIRECT3D || it == ICU || !has(n)) } }.toSet() + setOfNotNull(DOTNET.takeIf { net }, PHYSX.takeIf { asksPhysX(there) },
+                CONCRT.takeIf { CONCRT_DLL !in there && named.any { (n, i) -> CONCRT_DLL in i } && programs.any { ExeInfo.is64Bit(it) == true && walks(it) } })
         }
+
+        private const val CONCRT_DLL = "concrt140.dll"
+
+        /** Whether [exe] goes through such a list: it then names the function for it. */
+        internal fun walks(exe: File): Boolean = walkers.getOrPut("${exe.path} ${exe.length()} ${exe.lastModified()}") { reads(exe) }
+        /** Read once: a large program takes a moment, and a start asks several times. */
+        private val walkers = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+        private fun reads(exe: File): Boolean = runCatching {
+            val name = "_Concurrent_queue_iterator_base_v4@".toByteArray()
+            exe.inputStream().use { s ->
+                val b = ByteArray(1 shl 20); var kept = 0
+                while (true) {
+                    val n = s.read(b, kept, b.size - kept); if (n < 0) break
+                    val end = kept + n
+                    var i = 0
+                    while (i <= end - name.size) { if (b[i] == name[0] && name.indices.all { b[i + it] == name[it] }) return true; i++ }
+                    kept = minOf(end, name.size - 1); System.arraycopy(b, end - kept, b, 0, kept)
+                }
+                false
+            }
+        }.getOrDefault(false)
 
         /** A fixed state of the list, so that the checks above always match. */
         private const val SOURCE = "https://raw.githubusercontent.com/The412Banner/Bannerlator/2f5a352f7cb95f92ddb09180680c92b59c2ab5a8/app/src/main/assets/wincomponents"
 
         /** From one of Microsoft's installers: the libraries whose names are [name], with a "u" or in English. */
-        internal fun take(installer: ByteArray, name: String, to: File) {
+        internal fun take(installer: ByteArray, name: String, to: File, least: Int = 3) {
             // "mfc140u.dll_amd64" in new ones, "F_CENTRAL_mfc120u_x64" in older ones.
             val wanted = Regex("(?:F_CENTRAL_)?($name(?:u|enu)?)(?:\\.dll)?_(?:amd64|x64|x86)")
             var found = 0
             for (at in Cabinet.find(installer)) for (inner in Cabinet.read(installer, at) { _, head -> head.startsWith("MSCF") }.values) {
                 for ((n, data) in Cabinet.read(inner) { n, _ -> wanted.matches(n) }) wanted.matchEntire(n)?.let { m -> to.mkdirs(); File(to, m.groupValues[1] + ".dll").writeBytes(data); found++ }
             }
-            if (found < 3) throw IOException("The installer holds something else")
+            if (found < least) throw IOException("The installer holds something else")
         }
 
         /** What Wine says when a program needs ICU and only the names are there. */
@@ -160,6 +186,7 @@ enum class WindowsPart(val title: String, val id: String, val bytes: Long, val s
                 n in setOf("mfc110.dll", "mfc110u.dll") -> VCRUN2012
                 n in setOf("mfc120.dll", "mfc120u.dll") -> VCRUN2013
                 n in setOf("mfc140.dll", "mfc140u.dll") -> VCRUN2022
+                n == CONCRT_DLL -> CONCRT
                 n.startsWith("dpl") || n.startsWith("dpn") -> DIRECTPLAY
                 n.startsWith("physxloader") -> PHYSX
                 n in setOf("icu.dll", "icuuc.dll", "icuin.dll") -> ICU

@@ -89,7 +89,7 @@ object Shelf {
     /** A game that is not installed, as the shelf shows it. */
     fun entry(o: Owned) = GameEntry(id(o), o.title, "", steam = o.steam, origin = Origin(o.store, o.app))
 
-    fun find(game: GameEntry): Owned? = game.origin?.let { g -> owned[g.store]?.firstOrNull { it.app == g.app } }?.let { if (game.mac) it.forMac() else it }
+    fun find(game: GameEntry): Owned? = game.origin?.let { g -> owned[g.store]?.firstOrNull { it.app == g.app } }?.let { if (game.mac) it.forMac() else it }?.on(game.origin.options["branch"])
 
     // ---- Steam's connection
 

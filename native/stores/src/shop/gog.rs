@@ -633,16 +633,16 @@ impl Shop for Gog {
                 *now = Some(Beside { _running: running, seen, app, game });
                 Ok(json!(folder.join("redist")))
             }
-            // As at Steam: None = there is no Mac version, else whether it is one for ARM.
+            // As at Steam: None = there is no Mac version, else the processor it is for.
             "mac" => {
                 let app = text(args, "app");
                 let Ok(b) = self.build_for(&app, "osx") else { return Ok(Value::Null) };
                 let language = choose(&b.languages(), "en-US");
                 let (files, _, _) = self.files(&b, &[b.product.clone()], &language, &[], task)?;
                 let names: Vec<&str> = super::mac_programs(files.iter().map(|f| (f.plan.relative_path.as_str(), f.plan.total_size)));
-                let Some(mut f) = names.first().and_then(|n| files.iter().find(|f| f.plan.relative_path == *n)).cloned() else { return Ok(json!(false)) };
+                let Some(mut f) = names.first().and_then(|n| files.iter().find(|f| f.plan.relative_path == *n)).cloned() else { return Ok(json!("")) };
                 f.plan.chunks.truncate(1);
-                let Some(c) = f.plan.chunks.first() else { return Ok(json!(false)) };
+                let Some(c) = f.plan.chunks.first() else { return Ok(json!("")) };
                 (f.plan.total_size, f.plan.md5, f.plan.relative_path) = (c.size, c.md5.clone(), "head".into());
                 let dir = std::env::temp_dir().join(format!("mac-{app}-{}", std::process::id()));
                 std::fs::create_dir_all(&dir)?;
@@ -650,7 +650,7 @@ impl Shop for Gog {
                 let head = std::fs::read(dir.join("head")).unwrap_or_default();
                 let _ = std::fs::remove_dir_all(&dir);
                 got?;
-                Ok(json!(super::arm(&head).unwrap_or(false)))
+                Ok(json!(super::mac_cpu(&head).unwrap_or("")))
             }
             "social" => {
                 let mut now = self.galaxy.lock().unwrap_or_else(|e| e.into_inner());

@@ -75,6 +75,10 @@ data class GameEntry(
     /** How the phone is held for it: "auto", "across" or "up"; null = as in the app. Held upright it has buttons of its own. */
     val turn: String? = null,
     val layoutUp: String? = null,
+    /** Its big buttons on the other screen (play/Deck.kt); null = the first ones. */
+    val deck: String? = null,
+    /** Whether it uses the other screen (play/SecondScreen.kt); null = as in the app. */
+    val second: String? = null,
 ) {
     val folder get() = File(Paths.games, id)
     val cover get() = File(Paths.covers, "$id.jpg")
@@ -166,7 +170,7 @@ object Library {
             if (o.has("hudX")) o.optDouble("hudX", 0.0).toFloat() to o.optDouble("hudY", 0.0).toFloat() else null,
             Look.from(o.optJSONObject("look")), o.optString("lookDriver").ifEmpty { null }, o.optInt("hz"),
             if (o.has("plainLimit")) o.getInt("plainLimit") else null,
-            o.optString("app").ifEmpty { null }, layout = o.optString("layout").ifEmpty { if (o.optBoolean("keys")) "keys" else null }, origin = Origin.from(o.optJSONObject("origin")), turn = o.optString("turn").ifEmpty { null }, layoutUp = o.optString("layoutUp").ifEmpty { null },
+            o.optString("app").ifEmpty { null }, layout = o.optString("layout").ifEmpty { if (o.optBoolean("keys")) "keys" else null }, origin = Origin.from(o.optJSONObject("origin")), turn = o.optString("turn").ifEmpty { null }, layoutUp = o.optString("layoutUp").ifEmpty { null }, deck = o.optString("deck").ifEmpty { null }, second = o.optString("second").ifEmpty { null },
             presets = o.optJSONObject("presets")?.let { p -> Engine.entries.mapNotNull { e -> p.optString(e.name).ifEmpty { null }?.let { e to it } }.toMap() } ?: emptyMap(),
             boxed = if (o.has("boxed")) o.getBoolean("boxed") else null,
             controls = o.optJSONObject("controls")?.let { c -> c.keys().asSequence().associateWith { c.get(it) } } ?: emptyMap(),
@@ -204,7 +208,7 @@ object Library {
                 .apply { if (g.variables.isNotEmpty()) put("variables", g.variables); g.size?.let { put("size", it) }; g.limit?.let { put("limit", it) }; g.sync?.let { put("sync", it) }; g.saveFolder?.let { put("saveFolder", it) } }
                 .apply { g.windowsParts?.let { put("windowsParts", JSONArray(it.map { p -> p.id })) } }
                 .apply { g.title?.let { put("title", it) }; g.steam?.let { put("steam", it) }; g.grid?.let { put("grid", it) }; g.clip?.let { put("clip", it) } }
-                .apply { if (g.vsync != 0) put("vsync", g.vsync); if (g.shape != 0) put("shape", g.shape); if (g.graph) put("graph", true); g.layout?.let { put("layout", it) }; g.turn?.let { put("turn", it) }; g.layoutUp?.let { put("layoutUp", it) }; g.hudPlace?.let { (x, y) -> put("hudX", x.toDouble()); put("hudY", y.toDouble()) } }
+                .apply { if (g.vsync != 0) put("vsync", g.vsync); if (g.shape != 0) put("shape", g.shape); if (g.graph) put("graph", true); g.layout?.let { put("layout", it) }; g.turn?.let { put("turn", it) }; g.layoutUp?.let { put("layoutUp", it) }; g.deck?.let { put("deck", it) }; g.second?.let { put("second", it) }; g.hudPlace?.let { (x, y) -> put("hudX", x.toDouble()); put("hudY", y.toDouble()) } }
                 .apply { if (g.look != Look()) put("look", g.look.toJson()); g.lookDriver?.let { put("lookDriver", it) }; if (g.hz != 0) put("hz", g.hz); g.plainLimit?.let { put("plainLimit", it) }; g.app?.let { put("app", it) }; g.origin?.let { put("origin", it.toJson()) } }
                 .apply { if (g.presets.isNotEmpty()) put("presets", JSONObject().apply { g.presets.forEach { (e, id) -> put(e.name, id) } }); g.boxed?.let { put("boxed", it) }; if (g.controls.isNotEmpty()) put("controls", JSONObject(g.controls)); if (g.directX.isNotEmpty()) put("directX", JSONObject().apply { g.directX.forEach { (d, v) -> put(d.name, v) } }); if (g.mali.isNotEmpty()) put("mali", JSONObject().apply { g.mali.forEach { (m, v) -> put(m.name, v) } }) }
                 .apply { g.cores?.let { put("cores", it) }; g.coresSeen?.let { put("coresSeen", it) }; g.card?.let { put("card", it) }; g.battleye?.let { put("battleye", it) }; if (g.mac) put("mac", true); if (g.account) put("account", true) }
@@ -236,6 +240,7 @@ object Library {
      * the saves cannot be kept. Takes a moment.
      */
     fun remove(game: GameEntry, deleteSaves: Boolean) {
+        if (Move.moves(game.id)) throw java.io.IOException("The game is being moved")
         if (deleteSaves) Saves.forget(game) else Saves.keep(game)
         alone { save(load().filter { it.id != game.id }) }
         listOf(game.cover, game.art, game.logo, game.icon).forEach { it.delete() }

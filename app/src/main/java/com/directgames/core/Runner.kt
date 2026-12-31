@@ -283,10 +283,8 @@ class Runner private constructor(private val process: Process, private val env: 
 
             val env = environment(prefix, wine, driver?.let { Components.driverFile(it.dir) }).toMutableMap()
             val caches = caches(game).apply { mkdirs() }
-            // Turnip keeps finished shaders by itself, but on Android only when told to.
-            env["MESA_SHADER_CACHE_DIR"] = caches.path
-            env["MESA_SHADER_CACHE_DISABLE"] = "false"
-            env["MESA_SHADER_CACHE_MAX_SIZE"] = "1G"
+            if (driver != null) { env += Shaders.environment(caches, driver); if (wine.kind != Kind.LINUX) env += Shaders.recording(game, caches) }
+            Shaders.tidy(caches, driver, Components.list(PartType.FEX).map { it.dir.name }.toSet())
             // For the phone's own driver our Vulkan part does it.
             if (driver == null) env["DG_SHADERS"] = caches.path
             val preset = Presets.of(Engine.FEX, game)
@@ -310,11 +308,12 @@ class Runner private constructor(private val process: Process, private val env: 
             }
             env["DXVK_STATE_CACHE_PATH"] = WindowsFolder.path(caches)
             // DirectX 12 starts all over when it finds another driver's file, so each driver has its own.
-            env["VKD3D_SHADER_CACHE_PATH"] = WindowsFolder.path(File(caches, "dx12-" + (driver?.dir?.name ?: "phone")).apply { mkdirs() })
+            env["VKD3D_SHADER_CACHE_PATH"] = WindowsFolder.path(Shaders.twelve(caches, driver).apply { mkdirs() })
             val size = size(game)
             val sync = Sync.of(game)
+            val waiting = if (wine.kind == Kind.LINUX) Sync.linux(game, Fixes.of(game)) else sync.title to sync.environment
             env -= Sync.names
-            if (wine.kind != Kind.LINUX) env += sync.environment
+            env += waiting.second
             env += com.directgames.play.Pads.environment()
             env += Net.environment(context)
             if (wine.kind == Kind.LINUX) EasyAntiCheat.network(context, env)
@@ -347,6 +346,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 env += s.env
                 if (s.overrides.isNotEmpty()) env["WINEDLLOVERRIDES"] = s.overrides.joinToString(";") + ";" + env["WINEDLLOVERRIDES"]
             }
+            if (wine.kind == Kind.LINUX) env += EasyAntiCheat.steam(game.origin)
             // What is known about this game; the user's own word comes later and counts more.
             val fixes = Fixes.of(game)
             val listed = Fixes.variables(fixes)
@@ -367,7 +367,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 context, game,
                 "DirectGames ${context.packageManager.getPackageInfo(context.packageName, 0).versionName}\n" +
                     "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}, ${Phone.current.gpu}\n" +
-                    "Wine: ${wine.name}\nDriver: ${driver?.name ?: Components.PHONE_DRIVER}\nDXVK: ${dxvk?.name}${Components.insteadOf(PartType.DXVK, game.parts[PartType.DXVK], dxvk)}${card?.let { "\nGraphics card games see: ${it.name}" } ?: ""}\nVKD3D: ${if (no12) Components.NONE else vkd3d?.name + Components.insteadOf(PartType.VKD3D, game.parts[PartType.VKD3D], vkd3d)}\nTranslator: ${if (pc) "${Box64.NAME}, ${OwnPresets.says(Presets.of(Engine.BOX64, game))}" else "${fex.name}, ${OwnPresets.says(Presets.of(fex.engine, game))}"}\n32-bit programs: ${if (pc) "the same" else if (own32) "${box64!!.name}, ${OwnPresets.says(Presets.of(Engine.BOX64, game))}" else if (fex.engine == Engine.BOX64) "FEX, ${OwnPresets.says(preset)}" else "the same"}\nSync: ${sync.title}\nNetwork: ${if ("DG_GATEWAY" in env) "route known" else "route not known"}${if (env["DG_IPV4"] == "1") ", IPv4 only" else ""}\nCores: ${plan?.let { "${Cores.says(it.cores)}${if (it.seen) ", the only ones Windows sees" else ""}" } ?: "all"}\nKnown about the game: ${(fixes + seen.map { if (it.translator.isNotEmpty() && told.isEmpty()) "${it.what} (not taken: the preset was picked)" else it.what }).joinToString().ifEmpty { "nothing" }}\nFrom the game's folder: ${beside.joinToString().ifEmpty { "nothing" }}\nDirectX: ${DirectX.entries.joinToString { "${it.title} ${it.name(it.of(game))}" }}\n${if (Mali.here) "Mali: ${Mali.entries.filter { it.of(game) != it.usual }.joinToString { "${it.title} ${it.of(game)}" }.ifEmpty { "as usual" }}\n" else ""}Windows components: ${windowsParts.joinToString { it.title }.ifEmpty { "Wine's own" }}\n" +
+                    "Wine: ${wine.name}\nDriver: ${if (wine.kind == Kind.LINUX) "for Linux, " + EasyAntiCheat.driver else driver?.name ?: Components.PHONE_DRIVER}\nDXVK: ${dxvk?.name}${Components.insteadOf(PartType.DXVK, game.parts[PartType.DXVK], dxvk)}${card?.let { "\nGraphics card games see: ${it.name}" } ?: ""}\nVKD3D: ${if (no12) Components.NONE else vkd3d?.name + Components.insteadOf(PartType.VKD3D, game.parts[PartType.VKD3D], vkd3d)}\nTranslator: ${if (wine.kind == Kind.LINUX) "FEX, the one of the anti-cheat Wine" else if (pc) "${Box64.NAME}, ${OwnPresets.says(Presets.of(Engine.BOX64, game))}" else "${fex.name}, ${OwnPresets.says(Presets.of(fex.engine, game))}"}\n32-bit programs: ${if (pc) "the same" else if (own32) "${box64!!.name}, ${OwnPresets.says(Presets.of(Engine.BOX64, game))}" else if (fex.engine == Engine.BOX64) "FEX, ${OwnPresets.says(preset)}" else "the same"}\nSync: ${waiting.first}\nNetwork: ${if ("DG_GATEWAY" in env) "route known" else "route not known"}${if (env["DG_IPV4"] == "1") ", IPv4 only" else ""}\nCores: ${plan?.let { "${Cores.says(it.cores)}${if (it.seen) ", the only ones Windows sees" else ""}" } ?: "all"}\nKnown about the game: ${(fixes + seen.map { if (it.translator.isNotEmpty() && told.isEmpty()) "${it.what} (not taken: the preset was picked)" else it.what }).joinToString().ifEmpty { "nothing" }}\nFrom the game's folder: ${beside.joinToString().ifEmpty { "nothing" }}\nDirectX: ${DirectX.entries.joinToString { "${it.title} ${it.name(it.of(game))}" }}\n${if (Mali.here) "Mali: ${Mali.entries.filter { it.of(game) != it.usual }.joinToString { "${it.title} ${it.of(game)}" }.ifEmpty { "as usual" }}\n" else ""}Windows components: ${windowsParts.joinToString { it.title }.ifEmpty { "Wine's own" }}\n" +
                     "Program: ${if (desktop) "none, the desktop was opened" else "${exe.path} ${if (program == null) game.arguments else ""}"}\nVariables: ${mine.entries.joinToString(" ")}\nSize: $size\n\n"
             )
             val log = record.wine
@@ -388,7 +388,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 else -> (store?.exe ?: exe).let { command(it, if (com.directgames.stores.Ea.on(game)) WindowsFolder.path(it) else Drives.path(it, drives)) } + if (program == null) arguments else emptyList()
             }
             // By this name Wine knows the desktop that has a taskbar and a Start menu.
-            val desk = "/desktop=${if (desktop) "shell" else "dg"},$size"
+            val desk = "/desktop=${if (desktop) "shell" else WindowsFolder.GAMES},$size"
             val command = wine.program("wine", Cores.before(plan)) + "explorer" + desk + if (desktop) listOf("C:\\windows\\stay.exe") else what
             if (desktop) {
                 val own = drives.firstOrNull { it.letter == 'g' }?.folder
@@ -425,7 +425,7 @@ class Runner private constructor(private val process: Process, private val env: 
                 "Graphics driver" to (driver?.name ?: Components.PHONE_DRIVER),
                 "DirectX 8-11" to (dxvk?.name ?: "None"),
                 "DirectX 12" to if (no12) Components.NONE else vkd3d?.name ?: "None",
-                "Sync" to sync.title,
+                "Sync" to waiting.first,
                 "Processor cores" to (plan?.let { "${it.cores.size} · ${Cores.says(it.cores)}" } ?: "All"),
                 if (fixes.isEmpty()) null else "Automatic fixes" to fixes.joinToString("\n") { f -> Variable.of(f.substringBefore('='))?.title ?: f.substringBefore('=') },
                 "Windows components" to windowsParts.joinToString { it.title }.ifEmpty { "None" },
@@ -527,7 +527,13 @@ class Runner private constructor(private val process: Process, private val env: 
         /** The game has left a list of its shaders. */
         fun knowsShaders(game: GameEntry) = caches(game).listFiles().orEmpty().any { it.name.endsWith(".dxvk-cache") && it.length() > 4096 }
 
-        fun size(game: GameEntry) = game.size ?: Settings.size ?: usual(game)
+        fun size(game: GameEntry) = game.size ?: unsaid(game)
+        /** The size where the game has none of its own: that of all games, unless this one needs more. */
+        fun unsaid(game: GameEntry): String {
+            val all = Settings.size ?: usual(game)
+            fun sides(s: String) = s.split('x').map { it.toInt() }
+            return Fixes.size(Fixes.of(game))?.takeIf { l -> sides(l).zip(sides(all)).any { it.first > it.second } } ?: all
+        }
         /** What suits the screen: wide, or 4:3 where a wide picture would leave much of it black. */
         fun usual(game: GameEntry? = null) = if (Phone.square || game?.mac != true && turn(game) == "up") GameEntry.DEFAULT_TALL else GameEntry.DEFAULT_SIZE
         fun turn(game: GameEntry?) = game?.turn ?: Settings.gameTurn
@@ -575,6 +581,9 @@ class Runner private constructor(private val process: Process, private val env: 
                 pid != android.os.Process.myPid() && runCatching { File("/proc/$pid/environ").readText() }.getOrNull()?.split('\u0000')?.contains(mark) == true
             }
         }
+
+        /** Something of [game] is still running. */
+        fun lives(game: GameEntry) = processes(File(game.folder, "windows").path).isNotEmpty()
 
         fun killLeftovers(prefix: String) = processes(prefix).forEach { android.os.Process.killProcess(it) }
     }

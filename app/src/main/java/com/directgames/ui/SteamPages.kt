@@ -1,6 +1,9 @@
 package com.directgames.ui
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.view.KeyEvent
+import android.view.MotionEvent
 import com.directgames.core.Words
 import android.graphics.BitmapFactory
 import android.util.LruCache
@@ -29,7 +32,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +52,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val seen = LruCache<String, ImageBitmap>(300)
 
@@ -59,7 +68,8 @@ fun WebPicture(url: String?, size: Int, round: Boolean = false) {
 
 /** The store whose friends, chats and achievements are shown. */
 private val LocalStore = staticCompositionLocalOf { StoreId.STEAM }
-private fun ask(store: StoreId, what: String, args: JSONObject = JSONObject()) = Shelf.store(store).ask(what, args)
+private fun ask(store: StoreId, what: String, args: JSONObject = JSONObject()) = askStore(store, what, args)
+internal var askStore: (StoreId, String, JSONObject) -> Any? = { store, what, args -> Shelf.store(store).ask(what, args) }
 
 /** What the store answers, asked anew whenever [key] changes; the old answer stays meanwhile. */
 @Composable
@@ -83,12 +93,19 @@ private fun Waiting(list: JSONArray?, wrong: String?, none: String): Boolean {
 
 private fun JSONObject.text(k: String) = if (isNull(k)) "" else optString(k)
 
+/** A guide that is being read. [part]: how far, 0 to 1; its text is kept while the game runs. */
+class Reading(val app: String, val id: String, val title: String, part: Float) {
+    var part by mutableFloatStateOf(part)
+    var html by mutableStateOf<String?>(null)
+    fun keep() = Settings.guide(app, id, title, part)
+}
+
 /** Where one is on a store's page: "" is its beginning. */
-class SteamPlace(/** Where it begins; there is no way back from there. */ val root: String = "", val store: StoreId = StoreId.STEAM) { var at by mutableStateOf(root); var name by mutableStateOf("") }
+class SteamPlace(/** Where it begins; there is no way back from there. */ val root: String = "", val store: StoreId = StoreId.STEAM) { var at by mutableStateOf(root); var name by mutableStateOf(""); var guide by mutableStateOf<Reading?>(null) }
 
 /** Steam or GOG beside a game: friends and chat, achievements, Steam's guides. The same lines in the game's menu and in the app. */
 @Composable
-fun SteamLines(app: String?, place: SteamPlace) = CompositionLocalProvider(LocalStore provides place.store) {
+fun SteamLines(app: String?, place: SteamPlace, /** On the other screen: a guide has a page of its own there, and the lines say what is new. */ beside: Boolean = false) = CompositionLocalProvider(LocalStore provides place.store) {
     val at = place.at
     val store = place.store
     var news by remember { mutableIntStateOf(0) }
@@ -100,8 +117,9 @@ fun SteamLines(app: String?, place: SteamPlace) = CompositionLocalProvider(Local
     if (at != place.root) Line("‹  " + when { at.startsWith("chat") -> place.name; at == "achievements" -> "Achievements"; at == "guides" -> "Guides"; else -> "Friends" }) { place.at = if (at.startsWith("chat")) "friends" else "" }
     when {
         at == "" -> {
-            Line("Friends") { place.at = "friends" }
-            if (app != null) Line("Achievements") { place.at = "achievements" }
+            if (app != null && store == StoreId.STEAM) GoOn(app, place)
+            Line("Friends", if (beside) online(news) else null) { place.at = "friends" }
+            if (app != null) Line("Achievements", if (beside) earned(app) else null) { place.at = "achievements" }
             if (app != null && store == StoreId.STEAM) Line("Guides") { place.at = "guides" }
             var popups by remember { mutableStateOf(Settings.popups) }
             Line("Pop-ups", onOff(popups)) { popups = !popups; Settings.popups = popups }
@@ -110,7 +128,98 @@ fun SteamLines(app: String?, place: SteamPlace) = CompositionLocalProvider(Local
         at.startsWith("chat") -> Chat(at.removePrefix("chat"), news)
         app == null -> {}
         at == "achievements" -> Achievements(app)
-        else -> Guides(app)
+        else -> Guides(app, place)
+    }
+    val guide = place.guide
+    if (guide != null && !beside) Sheet(guide.title, { place.guide = null }, scroll = false, action = { Letters() }) { Guide(guide, Modifier.fillMaxHeight(0.9f)) }
+}
+
+@Composable
+private fun online(news: Int): String? {
+    val (list, _) = answer("friends", JSONObject(), news)
+    return list?.objects()?.count { it.text("state") in setOf("game", "online", "away") }?.takeIf { it > 0 }?.let { "$it  ·  ${Words.of("Online")}" }
+}
+@Composable
+private fun earned(app: String): String? {
+    val (list, _) = answer("achievements", JSONObject().put("app", app).put("language", Words.locale.toLanguageTag()))
+    return list?.objects()?.takeIf { it.isNotEmpty() }?.let { all -> Words.of("{} of {}", "${all.count { it.optLong("time") > 0 }}", "${all.size}") }
+}
+
+/** The guide that was read last, first of all. */
+@Composable
+private fun GoOn(app: String, place: SteamPlace) {
+    val (id, title, part) = remember(place.guide) { Settings.guide(app) } ?: return
+    Column(
+        Modifier.fillMaxWidth().choice(RoundedCornerShape(14.dp), 1.015f) { place.guide = Reading(app, id, title, part) }
+            .background(Brush.linearGradient(listOf(Cyan.copy(alpha = 0.24f), Indigo.copy(alpha = 0.30f)))).padding(horizontal = 14.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Go on where you stopped", color = Cyan, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Name(title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(4.dp), gapSize = 0.dp, drawStopIndicator = {})
+    }
+}
+
+/** The store of the running game. */
+class StorePage(val place: SteamPlace, val app: String?, val game: String)
+
+/** Its page on the other screen; it stays where one left it. */
+@Composable
+fun StoreBeside(p: StorePage, modifier: Modifier) {
+    val place = p.place
+    val at = LocalFocusManager.current
+    LaunchedEffect(Unit) { at.clearFocus() }
+    val guide = place.guide
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (guide != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Round("‹", "Back") { place.guide = null }
+                Name(guide.title, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Letters()
+            }
+            Guide(guide, Modifier.weight(1f))
+            LinearProgressIndicator({ guide.part }, Modifier.fillMaxWidth().height(4.dp), gapSize = 0.dp, drawStopIndicator = {})
+        } else {
+            // The keyboard leaves little room.
+            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(place.store.short, Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                Name(p.game, color = Color.White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            key(place.at) { Lines(remember { ListPlace() }, Modifier.weight(1f, fill = false)) { SteamLines(p.app, place, beside = true) } }
+        }
+    }
+}
+
+@Composable
+private fun Round(sign: String, name: String, onClick: () -> Unit) = Box(
+    Modifier.size(44.dp).choice(CircleShape, onClick = onClick).background(Color.White.copy(alpha = 0.08f)).semantics { contentDescription = name }, contentAlignment = Alignment.Center,
+) { Text(sign, color = Color.White, fontWeight = FontWeight.SemiBold) }
+
+private var zoom by mutableIntStateOf(0)
+
+/** Smaller and larger letters, the same for all guides. */
+@Composable
+private fun Letters() = Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (zoom == 0) zoom = Settings.guideZoom
+    fun to(v: Int) { Settings.guideZoom = v; zoom = Settings.guideZoom }
+    Round("A−", "A−") { to(zoom - 15) }
+    Round("A+", "A+") { to(zoom + 15) }
+}
+
+@Composable
+private fun Guide(r: Reading, modifier: Modifier) {
+    var wrong by remember(r) { mutableStateOf<String?>(null) }
+    LaunchedEffect(r) {
+        r.keep()
+        if (r.html == null) withContext(Dispatchers.IO) { runCatching { (ask(StoreId.STEAM, "guide", JSONObject().put("id", r.id)) as JSONObject).optString("html") } }.onSuccess { r.html = it }.onFailure { wrong = it.message ?: "No connection" }
+    }
+    // Kept a moment after the last movement, and when it is left.
+    LaunchedEffect(r, r.part) { delay(1500); r.keep() }
+    DisposableEffect(r) { onDispose { r.keep() } }
+    val html = r.html
+    when {
+        wrong != null -> Text(wrong!!, modifier.padding(12.dp), color = Color.White)
+        html == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
+        else -> Reader(html, r, modifier)
     }
 }
 
@@ -235,31 +344,43 @@ private fun Achievements(app: String) {
 }
 
 @Composable
-private fun Guides(app: String) {
-    var open by remember { mutableStateOf<JSONObject?>(null) }
+private fun Guides(app: String, place: SteamPlace) {
     val (list, wrong) = answer("guides", JSONObject().put("app", app))
-    if (Waiting(list, wrong, "No guides for this game")) for (g in list.objects()) Entry(g.text("picture"), g.text("title"), listOf(if (g.isNull("rating")) "" else "★ ${g.optInt("rating")}", g.text("author")).filter { it.isNotEmpty() }.joinToString("  ·  "), MaterialTheme.colorScheme.onSurfaceVariant, false) { open = g }
-    open?.let { g -> Sheet(g.text("title"), { open = null }, scroll = false) {
-        val page by produceState<Result<JSONObject>?>(null, g) { value = withContext(Dispatchers.IO) { runCatching { ask(StoreId.STEAM, "guide", JSONObject().put("id", g.opt("id"))) as JSONObject } } }
-        val p = page
-        when {
-            p == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp))
-            p.isFailure -> Text(p.exceptionOrNull()?.message ?: "No connection", Modifier.padding(12.dp), color = Color.White)
-            else -> Reader(p.getOrThrow().optString("html"))
-        }
-    } }
+    if (Waiting(list, wrong, "No guides for this game")) for (g in list.objects()) Entry(g.text("picture"), g.text("title"), listOf(if (g.isNull("rating")) "" else "★ ${g.optInt("rating")}", g.text("author")).filter { it.isNotEmpty() }.joinToString("  ·  "), MaterialTheme.colorScheme.onSurfaceVariant, false) {
+        place.guide = Settings.guide(app)?.takeIf { it.first == g.text("id") }?.let { Reading(app, it.first, g.text("title"), it.third) } ?: Reading(app, g.text("id"), g.text("title"), 0f)
+    }
+}
+
+/** Shows a guide where it was left: pictures that come in later do not move it away, until something else moves it. */
+@SuppressLint("ViewConstructor")
+internal class GuideView(c: Context, private val reading: Reading) : WebView(c) {
+    private var moved = false
+    private val room get() = (computeVerticalScrollRange() - height).coerceAtLeast(0)
+    fun back() { val y = (reading.part * room).roundToInt(); if (!moved && abs(y - scrollY) > 2) scrollTo(0, y) }
+    fun letters(z: Int) { if (settings.textZoom != z) { settings.textZoom = z; moved = false } }
+    override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) { super.onScrollChanged(x, y, oldX, oldY); if (moved && room > 0) reading.part = (y / room.toFloat()).coerceIn(0f, 1f) }
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean { moved = true; return super.onTouchEvent(e) }
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean { moved = true; return super.dispatchKeyEvent(e) }
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean { moved = true; return super.dispatchGenericMotionEvent(e) }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun Reader(html: String) = AndroidView({ c ->
-    WebView(c).apply {
-        settings.javaScriptEnabled = false
-        setBackgroundColor(0xFF121828.toInt())
-        webViewClient = object : WebViewClient() { override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true }
-        loadDataWithBaseURL("https://steamcommunity.com/", "<meta name=viewport content='width=device-width'><style>body{background:#121828;color:#e6edf7;font:15px/1.5 sans-serif;margin:6px;overflow-wrap:anywhere}img{max-width:100%;height:auto;border-radius:8px}a{color:#22d3ee}table{max-width:100%}</style>$html", "text/html", "utf-8", null)
-    }
-}, Modifier.fillMaxWidth().fillMaxHeight(0.9f).clip(RoundedCornerShape(16.dp)), onRelease = { it.destroy() })
+private fun Reader(html: String, r: Reading, modifier: Modifier) = key(r) {
+    var page by remember { mutableStateOf<GuideView?>(null) }
+    LaunchedEffect(page, zoom) { repeat(80) { page?.back(); delay(200) } }
+    AndroidView({ c ->
+        GuideView(c, r).apply {
+            page = this
+            settings.javaScriptEnabled = false
+            settings.textZoom = Settings.guideZoom
+            setBackgroundColor(0xFF121828.toInt())
+            webViewClient = object : WebViewClient() { override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = true }
+            loadDataWithBaseURL("https://steamcommunity.com/", "<meta name=viewport content='width=device-width'><style>body{background:#121828;color:#e6edf7;font:15px/1.5 sans-serif;margin:6px;overflow-wrap:anywhere}img{max-width:100%;height:auto;border-radius:8px}a{color:#22d3ee}table{max-width:100%}</style>$html", "text/html", "utf-8", null)
+        }
+    }, modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)), onRelease = { page = null; it.destroy() }, update = { if (zoom != 0) it.letters(zoom) })
+}
 
 /** Something that happened while a game runs: an achievement ([earned]), a message. */
 class Note(val title: String, val text: String, val picture: String?, val earned: Boolean = false)

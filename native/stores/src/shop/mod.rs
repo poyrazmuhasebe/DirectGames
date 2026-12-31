@@ -15,6 +15,7 @@ pub mod parts;
 pub mod qr;
 mod rockstar;
 pub mod steam;
+mod steam_browser;
 mod ubisoft;
 pub mod steam_start;
 pub mod sync;
@@ -83,14 +84,15 @@ pub struct Shared { pub ids: Vec<String>, pub bytes: u64, pub download: u64 }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Offer { pub version: String, pub bytes: u64, pub download: u64, pub languages: Vec<Part>, pub extras: Vec<Part>, pub shared: Vec<Shared> }
 
-/// Whether the first bytes of a Mac's program show a part for its newer, ARM processors; None = it is no such program.
-pub fn arm(head: &[u8]) -> Option<bool> {
+/// For which of a Mac's processors a program is, told by its first bytes: "arm" where it has a part for the newer ones,
+/// else "intel" (64 bit), else "" (32 bit or older: nothing here runs it); None = it is no such program.
+pub fn mac_cpu(head: &[u8]) -> Option<&'static str> {
     let be = |o: usize| head.get(o..o + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()));
-    const ARM: u32 = 0x0100_000c;
+    let of = |cpus: Vec<u32>| if cpus.contains(&0x0100_000c) { "arm" } else if cpus.contains(&0x0100_0007) { "intel" } else { "" };
     match be(0)? {
-        0xcffa_edfe | 0xcefa_edfe => Some(be(4)?.swap_bytes() == ARM),
+        0xcffa_edfe | 0xcefa_edfe => Some(of(vec![be(4)?.swap_bytes()])),
         // Several programs in one file; Java's files begin alike, and the number after it tells them apart.
-        kind @ (0xcafe_babe | 0xcafe_babf) => { let n = be(4)? as usize; if !(1..=30).contains(&n) { return None; } let step = if kind == 0xcafe_babf { 32 } else { 20 }; Some((0..n).any(|i| be(8 + i * step) == Some(ARM))) }
+        kind @ (0xcafe_babe | 0xcafe_babf) => { let n = be(4)? as usize; if !(1..=30).contains(&n) { return None; } let step = if kind == 0xcafe_babf { 32 } else { 20 }; Some(of((0..n).filter_map(|i| be(8 + i * step)).collect())) }
         _ => None,
     }
 }
@@ -316,15 +318,17 @@ mod mac_tests {
     #[test]
     fn the_first_bytes_tell_the_processor() {
         let thin = |cpu: u32| [0xcf, 0xfa, 0xed, 0xfe].into_iter().chain(cpu.to_le_bytes()).collect::<Vec<u8>>();
-        assert_eq!(arm(&thin(0x0100_000c)), Some(true));
-        assert_eq!(arm(&thin(0x0100_0007)), Some(false));
+        assert_eq!(mac_cpu(&thin(0x0100_000c)), Some("arm"));
+        assert_eq!(mac_cpu(&thin(0x0100_0007)), Some("intel"));
+        assert_eq!(mac_cpu(&thin(7)), Some(""));
         let fat = |cpus: &[u32]| 0xcafe_babeu32.to_be_bytes().into_iter().chain((cpus.len() as u32).to_be_bytes()).chain(cpus.iter().flat_map(|c| c.to_be_bytes().into_iter().chain([0; 16]).collect::<Vec<u8>>())).collect::<Vec<u8>>();
-        assert_eq!(arm(&fat(&[0x0100_0007, 0x0100_000c])), Some(true));
-        assert_eq!(arm(&fat(&[0x0100_0007])), Some(false));
+        assert_eq!(mac_cpu(&fat(&[0x0100_0007, 0x0100_000c])), Some("arm"));
+        assert_eq!(mac_cpu(&fat(&[7, 0x0100_0007])), Some("intel"));
+        assert_eq!(mac_cpu(&fat(&[7, 18])), Some(""));
         // One of Java's files.
-        assert_eq!(arm(&[0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52]), None);
-        assert_eq!(arm(b"#!/bin/sh"), None);
-        assert_eq!(arm(&[]), None);
+        assert_eq!(mac_cpu(&[0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52]), None);
+        assert_eq!(mac_cpu(b"#!/bin/sh"), None);
+        assert_eq!(mac_cpu(&[]), None);
     }
 
     #[test]

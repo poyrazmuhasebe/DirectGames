@@ -2,6 +2,134 @@
 
 Versions: the owner started the count again on 2026-12-23, 9:09 PM EST. After 0.8.3 comes 0.0.1, then 0.0.2, 0.0.3 and so on, one step each time. Android's version code stays at 23 for all of them until a stable release (owner, 9:10 PM EST); it must never go below 23, or the phone refuses the update.
 
+## 2026-12-30 10:15 PM EST — Hidden folders when a game is added (pull request #32, main, NOT released)
+- Issue #24: the file picker left out everything whose name starts with a dot. Written by the helper in Discord on the owner's word, tried and merged on his word (10:12 PM).
+- The pickers of Add game (games folder, .exe, Mac folder and .dmg) list such names after the others; every other picker leaves them out as before. The search in a games folder still goes past hidden folders inside it, so trash and caches do not turn up as games.
+- On a REDMAGIC 12 Pro: a hidden folder and a hidden .exe are listed, a game was added from inside and started, a hidden folder as the games folder finds its game, the cover picker does not show .trash-storage. App run 52890496104 green (with feat/mac-better, which is not on main).
+
+## 2026-12-30 10:03 PM EST — 0.8.5 RELEASED (Latest)
+- Owner, 10:00 PM: "let's release 0.8.5 and keep this on the side for now". Tag v0.8.5 -> 9235eea2, release run 52890774727, 7 files, plain one 111,663,835 bytes, sha256 122f4d817bdd45746952e4eab878c8e238b526764f42ade147e9b0f3e38d4fba, code = ab2f14dd (app run 52878906961). Backup main-before-0.8.5-release = b9ceaf96.
+- On the Odin at 10:04 PM: installed over the test version, engine 250e0c3-2 fetched by itself, DEFCON at 120 fps.
+- On the side: feat/mac-a830 (large draws stay whole on an Adreno 830 with our driver, not measured; also the wait in HomeTest that failed twice), feat/mac-better (REDMAGIC: Control's own picture size fitted to the chosen one, 18 to about 50 fps there).
+- Finished branches deleted, kept under refs/backup/20261230/branches/.
+
+## 2026-12-30 8:40 PM EST — Older Mac games that use OpenGL draw right (main, NOT released)
+- DEFCON's "legacy" (1.64) covered a corner and had no menu: the engine had no glu* functions, and a call to a missing one does nothing. Owner, 8:27 PM: this first.
+- mac/2-opengl-utility.patch: gluOrtho2D, gluPerspective, gluLookAt, gluPickMatrix, gluProject, gluUnProject, gluBuild2DMipmaps, gluErrorString, gluGetString. Not there: quadrics (gluSphere ...), NURBS, tessellation. Engine 250e0c3-2 is online with its source, -1 stays.
+- ab2f14dd, engine run 52878908423, app run 52878906961 green (5 of 5). The matrices were checked by a small program; on the Odin "legacy" shows menu, globe and lists at 120 fps, the newest DEFCON (Metal) is as before. No Intel game with OpenGL tried.
+
+## 2026-12-30 8:24 PM EST — Mac games: Machlator 0.6.72 and games for Intel Macs; Steam games in another release (main, NOT released)
+- Owner, 6:50 PM: "I want it stable and Intel, and better if we can make it"; 8:00 PM: the details page is to name Windows and Mac; 8:04 PM: a choice of Steam's older releases, the newest by default; 8:14 PM: "all on main if good".
+- Engine 250e0c3 (0.6.72, holds all of the stable 0.6.53) + mac/1-depth-clip.patch (Unity may set its depth clip mode; one warning instead of 120 a second), counted by OURS in mac.yml. Online: Nightlies directgames-parts, mac-engine-250e0c3-1.tar.zst with its source beside it; 3e2fbc7 stays for older versions of the app.
+- Intel programs are translated by AArchX (libocerz.so, LGPL-2.1), which is only in the process of such a game. Steam, GOG and Epic offer "Mac (Intel)"; 32 bit is told as "This Mac version is too old". Measured with core/MacSpeed (app_process), translated against the phone's own code: Odin 3 77 %, Retroid Duo 73 %, REDMAGIC 12 Pro 71 %, Pocket FIT 62 %. Keeping x86's order of memory costs the large cores nothing and the small ones up to four times, so such games keep off cores under 70 % of the fastest one's speed. A choice "Speed" was written, gained nothing and went again. Kept translations did not shorten Blasphemous's start (17 s both times).
+- A game that leaves by itself is no longer "crashed" (ApplicationExitInfo), running out of memory is told, out of sight a Mac game is silent and stands still, the arrow starts where the game has its pointer, direct touch waits 60 ms between pointer and click (only tested without a device).
+- Steam's releases (branches without a password): "Release" in the install sheet and in the game's options, kept as the option "branch", updates stay on it, one that is gone is told and not swapped. Own start programs of a release (betakey, commas or spaces) and BetaKey for SteamLite. Before a change the saves are backed up by hand's rules, so that backup is never thinned out.
+- 23c1a103, app run 52877124484 green (5 of 5), signed without the engine as users get it. On the Odin: the engine was fetched by itself; DEFCON from the newest release to "legacy" and back in seconds, with a backup of its saves first, and "Update" kept it on "legacy"; DiRT Showdown on Banners-Turnip AIO 20261230-r4. Backup main-before-mac-intel = 2ce949a0.
+- Open: a list of games with a Mac version, passwords for closed tests, GOG's older versions.
+- Odin 3: Blasphemous (Intel) title 120, menu 60; Hades (Intel) 120 in the House of Hades, GPU 26 %, CPU 22 %; DEFCON (ARM) 120. Leaving and coming back, quitting, Steam online. No fight, no GOG or Epic Mac game, no other phone yet.
+
+## 2026-12-30 6:57 PM EST — The controller on the second screen can be changed (feat/second-pad-layout, main)
+- Why: IIIap, 5:50 PM: "all seems good. if touch controls would be configurable, you can get a cookie"; before, about the stick: "i meant only stick". Owner, 6:42 PM: yes, for 0.8.5.
+- A pencil on that page opens what the buttons over the game have as well: choose a layout, make an own one, edit, get, share, delete (LayoutLines, LayoutEditor). One for all games (Settings.padLayout). "One large stick" is ready to take, a new text in all languages.
+- 0d6713b4, app run 52864356264 green, signed test app run 52864985399. On a Retroid Pocket Duo, with its own controller connected: the large stick reaches the game all the way to both sides and back; Y dragged, L3 deleted, the left stick at 250 %, all of it there after a new start. No crash.
+- Not tried: old consoles, streams, a second screen held upright.
+
+## 2026-12-30 6:07 PM EST — Recommended drivers without a new version of the app (main, version 0.8.5, NOT released)
+- Owner, 5:35 PM: a recommended driver "that auto updates if we choose any time", as SteamLite does; 5:44 PM: the Linux driver of anti-cheat games alone, too; 6:05 PM: "merge to main".
+- online/recommended.json on main is read when the app opens, at most hourly (core/Recommended.kt). `driver`: fetched at once, for who leaves the choice to us. `linuxDriver`: fetched right before a game with Easy Anti-Cheat (DG_DRIVER points to it). `linux`: the whole package, only when more changes. Only files from github.com/The412Banner, with size and sha256; `app` = lowest version code. Putting old lines back is the way back; a new version of the app begins with its own parts.
+- Rule (owner, 5:47 PM): changed only by hand, after a test on a device, never by each release of the driver.
+- 5c3ce0a7, run green (5 of 5). On the Odin at 6:05 PM the app fetched Banners-Turnip AIO 20261230-r4 by itself, the file is the one of the release. NOT tried yet: the Linux driver before Halo, a game on the new driver.
+- Halo Infinite still freezes now and then. The first idea, interruptions by other apps, was wrong: with them really blocked (CP_SCOPE_CNTL; the kernel ignores the style 0.8.4 asked for) 7 of 7 map loads and one match of the owner's ran, and one match stopped after 30 s with "CP DDE BR opcode error", at a list of generated commands (Mesa MR 46204). Being looked into.
+- Package 4 (linux-4.tar.zst) is online but not used: it differs from 3 only in the driver.
+
+## 2026-12-30 5:30 PM EST — The second screen, after a tester's wishes (main since 6:12 PM, not released)
+- Why: IIIap (Retroid Pocket Duo) tried 0.8.3's second screen; owner, 4:56 PM: make these, test, show pictures.
+- Bug seen on 0.8.4 on a real Duo: in a button's sheet ‹ or ›, then ✕: the sheet is gone, its picture stays. Nothing in it was selected any more, so Android drew nothing anew. `Sheets` tells the view now.
+- Own choice for each game (GameEntry.second, Retro: game or console), "As in the app" follows Settings > Games > Second screen. Pages at the top. Touchpad without the two mouse buttons, larger; its keyboard sign puts the keys away. play/Board.kt: 19 more languages, letters no American keyboard has go as text. The controller's page is there beside a real controller, too.
+- 6841545b, app run 52850791248 green, signed test app run 52851461389. On the Duo: the bug's steps in four ways, "Привет Grüße" typed in Windows' Notepad, the touch stick all the way and back with its own controller connected, off in general and on for one game, the pointer. No crash.
+- Not tried: Mac games, old consoles, a television, Arabic and the other languages in a game.
+
+## 2026-12-30 3:38 PM EST — 0.8.4 RELEASED (Latest)
+- Owner, 3:36 PM: "release". Tag v0.8.4 -> ac904a1f, release run 52835189302, 7 files, plain one 111,622,875 bytes, sha256 909c1a2efc7d25f33f8d688000f0a593489ca868572677d3ffdf97a03799ce1f, byte for byte the build tried on the Odin (42db303a, run 52833059113). Backup main-before-0.8.4 = 70e946ad.
+- Finished branches deleted, kept as refs/backup/20261230/branches/ (feat/halo-diag and test/steam-browser too, which were never meant for main).
+- Owed: the Red Magic (it had the build whose storage page closed the app), Halo Infinite on another phone, moving a game installed from a store and playing it after.
+
+## 2026-12-30 3:26 PM EST — 0.8.4 being made (feat/first-start)
+- Owner, 3:11 PM: "1 yes release. 2 yes 3 yes" (release, a note about the first start, clean-up).
+- The note (1fe70f0c): `= long start` in fixes.txt, for Halo Infinite. On the loading screen and over the black picture until a key or finger after 15 s, at most 4 minutes; once for each driver (cache/begun.txt). In all 33 languages. Seen on the Odin.
+- Owner, 3:20 PM: the storage page closes the app on the Red Magic. The same on the Odin at 3:23 PM: ClassCastException, Integer and Long in one sorting (`sizes[id] ?: 0` in a comparison is an Integer). It happened as soon as some games had a known size and one did not. Fixed with a test (42db303a); what cannot be counted no longer takes the page away either. The page had only been looked at once, when all sizes were known.
+- 42db303a, run 52833059113 green (5 of 5), INSTALLED on the Odin. 3:33 PM: a game's options first, then Storage (the case that ended the app), every page behind it, sideways and upright from a fresh start: no crash.
+- Owner, 3:28 PM: "don't release yet". Text, README and pictures are ready on this branch.
+
+## 2026-12-30 1:45 PM EST — Halo Infinite (Steam) from the download to a match, and shaders that are kept (main)
+- Owner, 2026-12-30 1:29 PM: "set it up so this stuff just automatically works for a user if they download and try to play Halo Infinite from Steam". It has Easy Anti-Cheat, needs an Xbox sign-in and DirectX 12 features few games use. What it took, all by itself now:
+  - Wine: lists that several threads add to (concrt140.dll), "no saved sign-ins" as an empty list (advapi32.dll), fonts where Windows has them, the way to the internet when Android's list can be read but leaves it out (nsiproxy, both engines), mouse and keyboard on the right desktop.
+  - Xbox sign-in: the game shows Microsoft's page in Steam's own browser (ISteamHTMLSurface). SteamLite with an agent that starts Valve's steamwebhelper is a package of its own (steamlite-browser.json in winlator-contents, file in Nightlies' directgames-parts); only games that ask for the browser take it, so the others and Bannerlator keep theirs. The browser, 145 MB, comes from Valve.
+  - FEX: ordinary memory for that browser (half a minute per page before).
+  - Online it opens more than 32,768 things to wait for: fsync where the phone allows it, else Wine's server.
+  - A picture its window fits in (1600x900), unless a larger one is set.
+  - Driver (Banners-Turnip, feat/halo-infinite): VK_EXT_device_generated_commands for its indirect jobs; the driver's small buffers are used again; compute lanes in rows on every A8xx (its reflections glowed); other apps interrupt it only between its submissions (the chip hung while a match loaded).
+- Easy Anti-Cheat package 3 (linuxpack run 52814882911, 135,705,890 bytes, sha256 a4ab694f...) holds all of it; the four files the app carried beside package 2 are gone from the app. Who has package 2 fetches 3 before the next such game.
+- Shaders (feat/shaders): written down while a game plays, kept in one store for each driver, and drivers that make the same shaders share them. (Corrected 3:20 PM: FEX 2612.1 with DroidDeck's changes has only its recipe here, translator.yml; the app still brings FEX 2612.)
+- On the Odin 3 Portal, 1:13 to 1:25 PM: a whole Firefight match with three other players and most of a second one, 28 to 36 pictures a second at 1080p.
+- Halo looks for the chip in its own list and says at the first start that it is not supported. It sees an AMD Radeon RX 580 now (`= card` in fixes.txt; a card picked by hand counts more). 2:10 PM: a fresh Halo goes to its title without a question; without the rule the box comes back.
+- On main 2:42 PM (d8af7de1, before 197f5ee7), the driver on A8xx (b3e213b5, practice run 52821123334 on the newest Mesa, 17 of 17). Brawlhalla with the ordinary SteamLite still goes online. NOT released.
+- Open: in one of three runs one floor texture had a single size level full of coloured noise (with the rule 1 of 2, without 0 of 1), cause unknown. The first start is black for 4 to 5 minutes while Halo builds its shaders.
+
+## 2026-12-30 11:27 AM EST — Storage: what takes how much, fewer save backups, games to another storage, tidier menus (main)
+- Why: the app had taken 9.9 GB on the Odin (measured 2026-12-29), 1.6 GB of it save backups that were mostly caches of two games. Plan and mock-ups of 2026-12-29 8:42 PM; owner, 2026-12-30 9:56 AM: build it.
+- Save backups (bf2a5553): two automatic ones for each game instead of five, without what a few games fetch again by themselves, named by exact place. At the first start the old automatic ones are thinned and made smaller once, each read back before it takes the old one's place. Those made by hand and those of removed games stay.
+- Settings > Device > Storage and the same for one game (acf106ab): what games, app and backups take; clear saved code and shaders, clear backups, uninstall.
+- An installed game to another storage: copied under another name, compared (names, sizes, the program whole, other files at start, middle and end), then named by the library, and only then the old copy is deleted. An interrupted move is put right at the next start. Links are never followed.
+- Settings and a game's options have five tabs each, seldom used lines are folded (62940bd1).
+- 33b18a39, run 52782313376 green (5 of 5). NOT tried on a device yet: a real move to and from a card, a store game after a move, the thinning with real backups. Games added by hand show their size only.
+
+## 2026-12-30 12:35 PM EST — Fixes by BannerBot (main)
+- Why: the owner wants to tell BannerBot in Discord to write a fix and hand the person a test build, only on his own word. It pushes bot/..., bot-fix.yml opens a draft pull request and builds all seven apps, signed like a release.
+- .github/bot-fix-check.sh (taken from main): only plain source under app/src and native; build files, scripts, workflows, keys and binaries stop the run. Signing is a job of its own, without any code of the branch.
+- app.yml can be called by it, with another version code. Other builds are unchanged.
+
+## 2026-12-30 8:36 AM EST — Old packed parts are deleted by themselves (main)
+- Why: 16 drafts among the releases, seen when signed in (owner: "bloated"). The public count never had them: 4,326 downloads are the app alone.
+- 13 "Packed parts" drafts deleted at the owner's word, 8:32 AM: five nobody used, eight that only 0.6 to 0.8.1 name. Those versions cannot be packed anew without making their parts again; their APKs stay. Left: parts-9856e758 (main), parts-98e6d93d (feat/steam-browser), wine-headers-da03271e (media.yml).
+- pack/drafts.sh + drafts.yml, once a day: a parts draft goes when no branch and not the newest release names it in pack/PARTS and it is older than 7 days. Anything not understood: nothing is deleted. A branch left behind keeps its parts.
+- Tried with made-up lists (6 cases) and on GitHub, list only: run 52760880860.
+
+## 2026-12-29 7:43 PM EST — "Steam offline" in games with Easy Anti-Cheat: the cause (main)
+- VRChat reaches Steam on Pro Rat's phone as well, so it is not the phone. The Wine for Easy Anti-Cheat says it itself (kernelbase/process.c, d234818b): the starter of Easy Anti-Cheat starts the game past Windows, "so env vars set on the PE side will be lost". Our Steam is a Windows program and sets SteamAppId there; Valve's on Linux sets it for all of Wine. Without it steam_api says "No appID found", the game shows "Steam offline", and Steam takes the starter off its list and never adds the game: his log exactly. VRChat brings its own number.
+- EasyAntiCheat.steam(): SteamAppId, SteamGameId and SteamOverlayGameId for the whole of that Wine.
+- 1b2056d1, run 52647195202 green. On the Odin with VRChat and the real Easy Anti-Cheat: the game's process had none of them before and has them now; it still connects to Steam. Pro Rat, 8:01 PM: "Now works", Dead by Daylight in its main menu under his name, and Steam's log has the game now. Owner, 8:04 PM: merge. Backup main-before-game-logs. Owed: a match; games of EA and Ubisoft with Easy Anti-Cheat may lose something at the same place (not looked at).
+- "Share log" also names the files a game has written (game-files.txt) and the Steam parts it brings, and has Steam's logs of a start that Android ended.
+
+## 2026-12-29 7:15 PM EST — A game's own logs in "Share log" (main)
+- Why: Dead by Daylight on a Galaxy S25 (Pro Rat) says "Steam offline" although Steam stays signed in with 0.8.2. The game never asks Steam: steam-gameprocess.log names only its starter. A program of our own that asks what a game asks (signed in? tickets?) gets every answer in the Wine for Easy Anti-Cheat, and VRChat (Steam and Easy Anti-Cheat) connects on the Odin. So it is the game or the strict phone; its own log should tell, and the tester did not find it.
+- core/GameLogs.kt: after a game, or when its logs are packed, the newest logs from the user's folders (Unreal, Unity, the start of Easy Anti-Cheat) and from mod loaders beside the game come along as game-*.log: at most 8, 3 MB each, plain text only, no links. Scrub takes out names, players' numbers, keys.
+- The log and the options said "Box64" for games with Easy Anti-Cheat; it is FEX.
+- a856686a, run 52642873730 green. Shown on the Odin with VRChat: both logs there, the user's name and number gone, "initialized Steam connection" readable.
+
+## 2026-12-29 5:27 PM EST — 0.8.3 RELEASED (Latest)
+- Tag v0.8.3 -> 3b69031a, release run 52627003813, 7 files, plain one 110,172,812 bytes, sha256 a62954301aa4bd0da350b32c383bda4d6fc86022f330c6f4680c8f0e2ac32d7f. Installed on the Odin, hash as on GitHub.
+- Owner, 5:15 PM: "release 0.8.3". Version 43 = 16f40b7d, app run 52625451407 green (5 of 5). Backup main-before-0.8.3. Code besides the number is dcb00b62, the build tried on the Odin and the Red Magic.
+- Text docs/releases/0.8.3.md, README, five new pictures (two-screens, play-pages, ds-two, steam-beside, upright), taken on hidden displays of the Odin.
+- Not in the text, still owed: a real Thor, Duo, screen attachment and 4:3 handheld; friends and achievements with an account on the second screen; a phone turned by hand (Auto). A library on two screens was drawn and put aside (owner, 5:14 PM).
+
+## 2026-12-29 5:00 PM EST — Playing from the other screen: big buttons, touchpad and keyboard, a controller (main)
+- Owner's mock-ups 3 and 4 of 2:09 PM ("I want it all"). Three more pages there; `Beside.pages` says which a game has.
+- Big buttons (play/Deck.kt, ui/DeckPages.kt), for PC and Mac games: up to 20, each with an action (keys, mouse, controller, several at once), an own label and one of the built-in pictures; the pencil changes, adds, moves and deletes them. Kept with the game (`deck`); the first nine are keys many games use. Held as long as the finger is on them.
+- Touchpad and keyboard: letters, "123" for numbers, signs and arrows; Shift and Ctrl stay for one key; a key that is held goes on typing.
+- Controller, only while none is connected: comes by itself when the game is on a television, where the buttons on the screen are no use. So a phone alone is enough to play there. All kinds of games.
+- The controller for touch takes its measure from the width on nearly square screens now (`controls`), there the small buttons lay on the sticks.
+- Shown on two hidden displays (Odin, Windows' Notepad): typed a line with a capital letter, Enter, a held key, moved the pointer, pressed big buttons.
+
+## 2026-12-29 4:40 PM EST — Steam and GOG on the second screen (main)
+- Why: owner, 4:13 PM, after mock-ups: "go ahead, steam and gog games". Friends, guides and achievements were only one tab of the menu there.
+- A button of its own in the second screen's bar for games from Steam and GOG (`SecondPage.STORE`, ui/SteamPages.kt `StoreBeside`). At the top the guide read last ("Go on where you stopped"), below it friends (how many are online), achievements (how many are earned), guides. GOG: friends and achievements only.
+- A guide remembers how far it was read, also after leaving the page and after a new start of the game (the newest 30, core/Settings.kt `guide`), and the size of its letters (A-, A+), in the menu without a second screen as well.
+- 1f093a02 on top of feat/ds-two (74dccb6a), run 52615468750 green, three new tests (StoreBesideTest).
+- Shown on two hidden displays of the Red Magic (1280x720 and 1240x1080) with the test program entered as a Steam game: list of guides, one guide read, letters bigger with the place kept, away to the numbers and back, the game started again: same guide, same place. Without an account friends and achievements say "Sign in to Steam again".
+- Joint build with Nintendo DS caf1f6b0 (run 52618928653 green) installed on the Odin and the Red Magic. Owner, 4:49 PM: "merge". Backup main-before-steam-beside.
+- Owed: friends and achievements with an account on a second screen, a GOG game there.
+
 ## 2026-12-29 4:20 PM EST — Nintendo DS on two displays, 4:3 and 16:9 in the menu (main)
 - Owner, 3:58 PM: "merge and make ds"; 4:07 PM: an aspect ratio in the in-game menu, as in portrait.
 - native/retro: a second window (`Retro.other`) and the order SPLIT: the engine goes on drawing both screens as one tall picture, and each window gets its half. Only the first window waits for its display. Upscaling and frame generation count for the upper screen.

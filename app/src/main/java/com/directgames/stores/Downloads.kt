@@ -22,8 +22,9 @@ import kotlin.concurrent.thread
 object Downloads {
     enum class State { WAITING, LOADING, PAUSED, FAILED, DONE }
 
-    class Item(val game: Owned, val folder: File, val language: String?, val extras: List<String>, /** An update or a repair of what is installed. */ val update: Boolean) {
+    class Item(val game: Owned, folder: File, val language: String?, val extras: List<String>, /** An update or a repair of what is installed. */ val update: Boolean) {
         val id = Shelf.id(game)
+        var folder = folder; internal set
         var state by mutableStateOf(State.WAITING)
         var done by mutableLongStateOf(0); internal set
         var total by mutableLongStateOf(0); internal set
@@ -95,6 +96,9 @@ object Downloads {
         going { it - folder.path }
     }
 
+    /** A game has been moved: what is still to be loaded of it goes to the new place. */
+    fun moved(from: File, to: File) { items.filter { it.folder == from }.forEach { it.folder = to }; save() }
+
     private fun goOn() {
         for (p in going { it }) File(p).let { d ->
             // What was installed there again meanwhile stays.
@@ -106,6 +110,8 @@ object Downloads {
     fun part(i: Item) = !i.update && ours(i.folder) && i.folder.isDirectory && Library.load().none { it.id == i.id || within(it, i.folder) } && items.none { it !== i && it.folder == i.folder }
     private fun within(g: GameEntry, dir: File) = g.exe.startsWith(dir.path + "/")
     private fun ours(dir: File) = dir.parentFile?.path?.endsWith("/DirectGames/Games") == true && dir.name.isNotEmpty() && dir.name != ".."
+    /** Whether it is one of the folders this list makes. */
+    internal fun made(dir: File) = ours(dir)
     fun first(i: Item) { val at = items.indexOf(i); if (at > 0) { items.removeAt(at); items.add(0, i); save() } }
 
     fun folder(volume: File, title: String) = File(volume, "DirectGames/Games/" + title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "").replace(Regex("\\s+"), " ").trim(' ', '.').ifEmpty { "Game" })
@@ -120,7 +126,7 @@ object Downloads {
             while (true) { load(items.firstOrNull { it.state == State.WAITING } ?: break) }
             // Android wants a service to be up before it is stopped, also when there was next to nothing to load.
             Thread.sleep(1500)
-            if (!com.directgames.core.Updates.loading && !com.directgames.ports.Ports.busy && !com.directgames.core.MacImage.busy) app.stopService(Intent(app, LoadService::class.java))
+            if (!com.directgames.core.Updates.loading && !com.directgames.ports.Ports.busy && !com.directgames.core.MacImage.busy && com.directgames.core.Move.current == null) app.stopService(Intent(app, LoadService::class.java))
             synchronized(this) { worker = null }
             if (items.any { it.state == State.WAITING }) start()
         }
@@ -147,6 +153,7 @@ object Downloads {
         try {
             // Its old files may still be on their way out.
             while (i.folder.path in going { it }) { i.says = "Deleting old files"; Thread.sleep(300) }
+            while (com.directgames.core.Move.current?.from == i.folder) { i.says = "The game is being moved"; Thread.sleep(300) }
             i.says = null
             i.folder.mkdirs()
             val r = Shelf.store(i.game.store).install(i.game, i.folder, i.language, i.extras, i.id)
@@ -163,7 +170,7 @@ object Downloads {
         val mac = if (i.game.mac) com.directgames.core.Mac.main(i.folder)?.also { b -> com.directgames.core.Mac.problem(b)?.let { throw StoreProblem(it) } } ?: throw StoreProblem("The game is loaded, but its program was not found") else null
         val exe = mac?.executable ?: r.optString("exe").takeIf { it.isNotEmpty() && it != "null" }?.let { File(i.folder, it) } ?: com.directgames.core.GameFinder.main(i.folder) ?: throw StoreProblem("The game is loaded, but its program was not found")
         val old = Library.load().firstOrNull { it.id == i.id }
-        val origin = Origin(i.game.store, i.game.app, r.optString("version"), (old?.origin?.options ?: emptyMap()) + options + mapOf("place" to i.folder.path) + (if (mac != null) mapOf("os" to Owned.MAC) else emptyMap()) + (i.language?.let { mapOf("language" to it) } ?: emptyMap()) + if (i.extras.isEmpty()) emptyMap() else mapOf("extras" to i.extras.joinToString("\n")))
+        val origin = Origin(i.game.store, i.game.app, r.optString("version"), (old?.origin?.options ?: emptyMap()) - "branch" + (i.game.release?.let { mapOf("branch" to it) } ?: emptyMap()) + options + mapOf("place" to i.folder.path) + (if (mac != null) mapOf("os" to Owned.MAC) else emptyMap()) + (i.language?.let { mapOf("language" to it) } ?: emptyMap()) + if (i.extras.isEmpty()) emptyMap() else mapOf("extras" to i.extras.joinToString("\n")))
         val entry = old?.copy(exe = exe.path, origin = origin) ?: GameEntry(i.id, i.game.title, exe.path, r.optString("arguments"), steam = i.game.steam, origin = origin, mac = mac != null)
         Library.put(entry)
         finished?.invoke(entry)

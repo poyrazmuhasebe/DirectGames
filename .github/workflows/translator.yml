@@ -1,0 +1,69 @@
+# FEX for our ARM Wine: the newest release with DroidDeck's changes (native/fexlinux/droiddeck/patches, the same as for the
+# Linux programs), its two Windows libraries and their Android side. Made into a package the app can import; pack/parts.json names the one we ship.
+name: translator
+on:
+  push: { paths: ['native/fexlinux/droiddeck/patches/**', '.github/workflows/translator.yml'], branches: ['feat/**'] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: 'translator-${{ github.ref }}', cancel-in-progress: true }
+env:
+  LLVM_MINGW: '20251104'
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: own, sparse-checkout: native/fexlinux/droiddeck }
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ninja-build cmake python3 zstd jq file
+      - uses: actions/cache@v4
+        id: mingw
+        with: { path: ~/llvm-mingw, key: 'llvm-mingw-${{ env.LLVM_MINGW }}' }
+      - if: steps.mingw.outputs.cache-hit != 'true'
+        run: mkdir -p ~/llvm-mingw && curl -sSfL --retry 3 "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW/llvm-mingw-$LLVM_MINGW-ucrt-ubuntu-22.04-x86_64.tar.xz" | tar -xJ -C ~/llvm-mingw --strip-components=1
+      - name: FEX with the changes
+        run: |
+          P=own/native/fexlinux/droiddeck/patches; TAG=$(cat $P/release)
+          git clone -q --branch "$TAG" --recurse-submodules --shallow-submodules https://github.com/FEX-Emu/FEX.git fex
+          bash $P/apply.sh fex "$TAG"
+          if find fex -name '*.rej' | grep .; then exit 1; fi
+          # FEX tells kept code of other builds by its name; every change of ours has to give another.
+          MARK=$(cat $P/*.patch $P/rpmalloc/*.patch | sha256sum | cut -c1-8)
+          echo "VERSION=${TAG#FEX-}" >> "$GITHUB_ENV"; echo "MARK=$MARK" >> "$GITHUB_ENV"
+      - name: Windows libraries
+        run: |
+          export PATH=~/llvm-mingw/bin:$PATH
+          for t in arm64ec aarch64; do
+            cmake -S fex -B b-$t -G Ninja -Wno-dev -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$PWD/fex/Data/CMake/toolchain_mingw.cmake -DMINGW_TRIPLE=$t-w64-mingw32 \
+              -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=/usr/lib/wine/aarch64-windows -DENABLE_JEMALLOC_GLIBC_ALLOC=False -DENABLE_LTO=False -DENABLE_ASSERTIONS=False -DBUILD_TESTING=False \
+              -DTUNE_ARCH=generic -DTUNE_CPU=generic -DOVERRIDE_VERSION="FEX-$VERSION-$MARK"
+            ninja -C b-$t
+          done
+          mkdir -p out/system32 && cp b-arm64ec/Bin/libarm64ecfex.dll b-aarch64/Bin/libwow64fex.dll out/system32/
+          llvm-strip --strip-all out/system32/*.dll
+          llvm-readobj --coff-load-config out/system32/libarm64ecfex.dll > load.txt; grep -q CHPEMetadata load.txt
+          file out/system32/libwow64fex.dll | grep -qiE 'PE32\+ executable.*(aarch64|arm64)'
+          strings -a out/system32/libarm64ecfex.dll | grep -m1 "FEX-$VERSION-$MARK"
+      - name: Their Android side
+        run: |
+          N=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin; mkdir -p out/aarch64-unix
+          # Android has no shm_open. It is only for FEX's statistics, which do without; but it has to be there for the library to load.
+          printf '#pragma once\n#include <sys/types.h>\nextern "C" { int shm_open(const char*, int, mode_t); int shm_unlink(const char*); }\n' > shm.h
+          printf '#include <errno.h>\nint shm_open(const char* n, int o, unsigned m) { errno = ENOSYS; return -1; }\nint shm_unlink(const char* n) { errno = ENOSYS; return -1; }\n' > shm.c
+          $N/aarch64-linux-android28-clang -c -fPIC -O2 -o shm.o shm.c
+          for n in libwow64fex libarm64ecfex; do
+            $N/aarch64-linux-android28-clang++ -shared -fPIC -O2 -std=c++20 -s -Wl,-z,max-page-size=16384 -Wl,-soname,$n.so -include shm.h -o out/aarch64-unix/$n.so fex/Source/Windows/UnixLib/FEXUnixLib.cpp shm.o
+          done
+          $N/llvm-readelf -d out/aarch64-unix/libarm64ecfex.so | grep NEEDED
+          $N/llvm-nm -D -u out/aarch64-unix/libarm64ecfex.so
+          $N/llvm-nm -D out/aarch64-unix/libarm64ecfex.so | grep -E ' [TDR] __wine_unix_call_funcs'
+      - name: Package
+        run: |
+          chmod 755 out/*/*
+          jq -n --arg v "FEXCore-$VERSION-dd-$MARK" --arg d "FEX $VERSION with DroidDeck's changes: less memory, a kept code store that mends itself" \
+            '{type:"FEXCore",versionName:$v,versionCode:0,description:$d,files:[
+              {source:"aarch64-unix/libarm64ecfex.so",target:"${libdir}/wine/aarch64-unix/libarm64ecfex.so"},{source:"aarch64-unix/libwow64fex.so",target:"${libdir}/wine/aarch64-unix/libwow64fex.so"},
+              {source:"system32/libarm64ecfex.dll",target:"${system32}/libarm64ecfex.dll"},{source:"system32/libwow64fex.dll",target:"${system32}/libwow64fex.dll"}]}' > out/profile.json
+          tar -C out --owner=0 --group=0 --numeric-owner -cf - . | zstd -19 -q -o "FEXCore-$VERSION-dd-$MARK-unix.wcp"; ls -l *.wcp out/*; sha256sum *.wcp
+      - uses: actions/upload-artifact@v4
+        with: { name: translator, path: '*.wcp', compression-level: 0, retention-days: 30 }

@@ -82,6 +82,9 @@ object Logs {
         for (d in home.listFiles().orEmpty().filter { it.isDirectory && stamped.matches(it.name) }.sortedByDescending { it.name }.drop(keep)) { d.listFiles().orEmpty().forEach { it.delete() }; d.delete() }
     }
 
+    /** What Steam's browser writes: it may name the pages of a sign-in. */
+    internal fun browser(name: String) = name.startsWith("webhelper", true) || name.startsWith("cef_", true)
+
     /** The logs of a game that is taken out. */
     fun remove(game: GameEntry) {
         val home = folder(game)
@@ -98,9 +101,15 @@ object Logs {
         put("result.txt") { Report.after(context, run.began, frames, why) }
         put("faults.txt") { Report.faults(run.wine) }
         val c = File(game.folder, "windows/drive_c")
-        for (f in listOf(File(c, "wn-launcher.log")) + File(c, "Program Files (x86)/Steam/logs").listFiles().orEmpty()) if (f.isFile && f.length() > 0 && f.lastModified() >= run.began) runCatching { f.copyTo(File(dir, if (f.name.startsWith("wn-")) "steam-lite.log" else "steam-${f.nameWithoutExtension.removeSuffix("_log")}.log"), overwrite = true) }
+        steam(c, run.began, dir)
         android(run.began, File(dir, "android.log"))
+        GameLogs.bring(c, GameLogs.home(game), run.began, dir)
         clean(context, game, dir)
+    }
+
+    /** What Steam has written since [since], ours and its own. */
+    private fun steam(c: File, since: Long, dir: File) {
+        for (f in listOf(File(c, "wn-launcher.log")) + File(c, "Program Files (x86)/Steam/logs").listFiles().orEmpty()) if (f.isFile && f.length() > 0 && f.lastModified() >= since && !browser(f.name)) runCatching { f.copyTo(File(dir, if (f.name.startsWith("wn-")) "steam-lite.log" else "steam-${f.nameWithoutExtension.removeSuffix("_log")}.log"), overwrite = true) }
     }
 
     /** Android's own log of this app since [from]. */
@@ -120,6 +129,7 @@ object Logs {
         if (game != null) Scrub.learnSteam(File(game.folder, "windows"))
         // SteamLite names the account it signs in with.
         File(dir, "steam-lite.log").takeIf { it.isFile }?.let { f -> runCatching { Scrub.learn(Regex("\\b(?:user|account)=([^\\s,)<]+)").findAll(f.readText()).map { it.groupValues[1] }.toList()) } }
+        for (f in dir.listFiles().orEmpty()) if (f.name.startsWith(GameLogs.NAME)) runCatching { Scrub.learnPlayers(f.readText()) }
         val mark = File(dir, CLEAN)
         val since = if (runCatching { mark.readText() }.getOrNull() == RULES) mark.lastModified() else 0L
         for (f in dir.listFiles().orEmpty()) if (f.isFile && f.name != CLEAN && (since == 0L || f.lastModified() > since)) Scrub.file(f)
@@ -157,9 +167,18 @@ object Logs {
     /** All logs of one game in one .zip. Off the main thread. */
     fun pack(context: Context, game: File): File {
         val now = File(game, NOW)
-        if (File(now, INFO).isFile) crash(context, now)
+        val entry = Library.load().firstOrNull { folder(it) == game }
+        if (File(now, INFO).isFile) {
+            crash(context, now)
+            // A game that is still running, or one that Android has ended.
+            if (entry != null && (!File(now, "result.txt").isFile || now.listFiles().orEmpty().none { it.name.startsWith(GameLogs.NAME) })) {
+                val since = File(now, INFO).lastModified()
+                if (!File(now, "result.txt").isFile) steam(File(entry.folder, "windows/drive_c"), since, now)
+                GameLogs.bring(File(entry.folder, "windows/drive_c"), GameLogs.home(entry), since, now)
+            }
+        }
         // Also what a crash has left as it was.
-        for (d in game.listFiles().orEmpty().filter { it.isDirectory && (it.name == NOW || stamped.matches(it.name)) }) clean(context, Library.load().firstOrNull { folder(it) == game }, d)
+        for (d in game.listFiles().orEmpty().filter { it.isDirectory && (it.name == NOW || stamped.matches(it.name)) }) clean(context, entry, d)
         val out = File(context.cacheDir, "logs").apply { mkdirs(); listFiles().orEmpty().forEach { it.delete() } }
         val zip = File(out, "${game.name} logs ${stamp(System.currentTimeMillis())}.zip")
         ZipOutputStream(zip.outputStream().buffered()).use { z ->

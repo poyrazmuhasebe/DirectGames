@@ -48,6 +48,10 @@ class Owned(val store: StoreId, val json: JSONObject) {
     val mac get() = more?.optString("os") == MAC
     /** The same game with its files for a Mac. */
     fun forMac() = Owned(store, JSONObject(json.toString()).put("data", (more?.let { JSONObject(it.toString()) } ?: JSONObject()).put("os", MAC)))
+    /** Which release of a Steam game is wanted; null = the newest, as everyone gets it. */
+    val release: String? = more?.optString("branch")?.takeIf { it.isNotEmpty() && it != "public" }
+    /** The same game in another release. */
+    fun on(release: String?) = if (store != StoreId.STEAM || release == this.release) this else Owned(store, JSONObject(json.toString()).put("data", (more?.let { JSONObject(it.toString()) } ?: JSONObject()).apply { if (release == null) remove("branch") else put("branch", release) }))
     /** For Xbox: "owned" or "gamepass", and which product is streamed, if any is. */
     val access: String = more?.optString("access") ?: ""
     val cloud: String? = more?.optString("cloud")?.takeIf { it.isNotEmpty() && it != "null" }
@@ -109,6 +113,9 @@ class Store(val id: StoreId) {
     fun install(game: Owned, folder: File, language: String?, extras: Collection<String>, job: String) =
         ask("install", JSONObject().put("game", game.json).put("folder", folder.path).put("language", language).put("extras", JSONArray(extras)), job) as JSONObject
 
+    class Release(val name: String?, val description: String)
+    /** What Steam has of a game, the newest first and the others by age; one alone is no choice. */
+    fun releases(game: Owned): List<Release> = if (id != StoreId.STEAM) emptyList() else (ask("branches", JSONObject().put("app", game.app).put("os", if (game.mac) Owned.MAC else "windows")) as? JSONArray).objects().map { Release(it.getString("name").takeIf { n -> n != "public" }, it.optString("description")) }
     fun newest(game: Owned): String? = ask("newest", JSONObject().put("game", game.json)) as? String
 }
 

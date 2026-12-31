@@ -1,0 +1,34 @@
+# Valve's Fossilize (MIT) for Android: the library that writes down a game's shaders while it plays (native/dgvk/src/record.rs)
+# and the program that builds them again before a start. They go to app/prebuilt/arm64-v8a. As in Bannerlator.
+name: fossilize
+on:
+  push: { paths: ['.github/workflows/fossilize.yml'], branches: ['feat/**'] }
+  workflow_dispatch:
+permissions: { contents: read }
+env:
+  COMMIT: 556da9ff7d7616704dda515756219ab1dab693ec
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ninja-build cmake
+      - name: Build
+        run: |
+          git clone -q https://github.com/ValveSoftware/Fossilize.git fossilize && cd fossilize && git checkout -q $COMMIT && git submodule update -q --init --recursive
+          # Built for Android it asks system properties, which an app cannot set; games here have an environment as on Linux.
+          sed -i 's/^#ifdef ANDROID$/#if defined(ANDROID) \&\& !defined(BY_ENVIRONMENT)/; s/^#ifndef ANDROID$/#if !defined(ANDROID) || defined(BY_ENVIRONMENT)/' layer/instance.cpp
+          test "$(grep -c BY_ENVIRONMENT layer/instance.cpp)" -ge 3
+          L="-Wl,--as-needed -Wl,-z,max-page-size=16384 -Wl,--build-id=sha1"
+          cmake -S . -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_LATEST_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=28 \
+            -DANDROID_STL=c++_static -DANDROID_CPP_FEATURES=exceptions -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-DBY_ENVIRONMENT -DCMAKE_CXX_FLAGS=-DBY_ENVIRONMENT \
+            -DCMAKE_SHARED_LINKER_FLAGS="$L" -DCMAKE_EXE_LINKER_FLAGS="$L" -DFOSSILIZE_LAYER_APK=OFF -DFOSSILIZE_CLI=ON -DFOSSILIZE_TESTS=OFF
+          ninja -C build
+          mkdir -p ../out/tools; S=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin
+          cp "$(find build -name libVkLayer_fossilize.so | head -1)" ../out/libdgrecord.so; cp "$(find build -type f -name fossilize-replay | head -1)" ../out/libdgprepare.so
+          for t in synth list merge-db; do cp "$(find build -type f -name fossilize-$t | head -1)" ../out/tools/; done
+          $S/llvm-strip ../out/*.so ../out/tools/*; $S/llvm-readelf -lW ../out/libdgrecord.so | grep LOAD; $S/llvm-readelf -d ../out/*.so | tee needed.txt | grep NEEDED; if grep libandroid needed.txt; then exit 1; fi
+          $S/llvm-nm -D ../out/libdgrecord.so | grep ' T vkGet'
+          ls -l ../out ../out/tools; sha256sum ../out/*.so
+      - uses: actions/upload-artifact@v4
+        with: { name: fossilize, path: out }

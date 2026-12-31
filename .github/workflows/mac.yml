@@ -1,4 +1,5 @@
-# The part that runs Mac programs: Machlator (K1rAQu, MIT; its frame generation and FSR 4 parts GPL-3.0), built from
+# The part that runs Mac programs: Machlator (K1rAQu, MIT; its frame generation and FSR 4 parts GPL-3.0,
+# its translator for Intel programs, AArchX, LGPL-2.1), built from
 # its own source with its own build script. Only the libraries and the licences are taken from what that makes.
 name: mac
 on:
@@ -9,7 +10,9 @@ concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
 env:
-  MACHLATOR: 3e2fbc7f0c948cfbb88e3e2534def44c8a6b7335
+  MACHLATOR: 250e0c3a27d32400184bcbc58feed0c487679602
+  # Counts our own changes to it (mac/*.patch); core/Mac.kt names both.
+  OURS: 2
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -25,6 +28,7 @@ jobs:
         if: steps.done.outputs.cache-hit != 'true'
         run: |
           git init -q m && git -C m fetch -q --depth=1 https://github.com/K1rAQu/Machlator.git "$MACHLATOR" && git -C m checkout -q FETCH_HEAD
+          for p in mac/*.patch; do git -C m apply --verbose "../$p"; done
           # Our libraries lie in the app's own folder, where Android finds them only by the name written inside.
           python3 - m/tools/build_apk.py <<'P'
           import sys
@@ -52,10 +56,12 @@ jobs:
           mkdir -p out apk && unzip -q m/work/Machlator.apk 'lib/arm64-v8a/*' 'assets/licenses/*' -d apk
           ls -l apk/lib/arm64-v8a
           mkdir out/licenses
-          for l in machlator mlr_vkhook mlr_lsfg mlr_fsr4lite mlr_sqlite3 mlr_steamhost EGL_mesa; do cp "apk/lib/arm64-v8a/lib$l.so" out/; done
+          for l in machlator ocerz mlr_vkhook mlr_lsfg mlr_fsr4lite mlr_sqlite3 mlr_steamhost EGL_mesa; do cp "apk/lib/arm64-v8a/lib$l.so" out/; done
           cp apk/lib/arm64-v8a/libgallium-*.so out/
           cp apk/assets/licenses/* out/licenses/ && rm -f out/licenses/Steam-*
-          echo "$MACHLATOR" > out/version
+          # What programs for Intel Macs need besides, and the program that measures how fast they are here.
+          mkdir out/x86 && cp m/android-app/src/main/assets/x86/* m/android-app/src/main/assets/speed/speed_intel out/x86/
+          echo "$MACHLATOR-$OURS" > out/version
           du -sh out
       - uses: actions/upload-artifact@v4
         with: { name: mac, path: out, retention-days: 90 }

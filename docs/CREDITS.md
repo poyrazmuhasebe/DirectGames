@@ -17,7 +17,7 @@ Recomps, the page with Android ports: matching, checking and installing ports is
 PhysX is NVIDIA's and comes from NVIDIA's server when a game needs it; it is unpacked with [sevenz-rust2](https://github.com/hasenbanck/sevenz-rust2) (Apache-2.0).
 What a game's own files tell about it ([FileFixes.kt](../app/src/main/java/com/directgames/core/FileFixes.kt)) is from [DroidDeck](https://gitlab.com/droiddeck/DroidDeck)'s game rules (droiddeck-game-env), GPL-3.0, by its team.
 
-Mac games run on [Machlator](https://github.com/K1rAQu/Machlator) by K1rAQu (MIT): its engine is built from its source ([mac.yml](../.github/workflows/mac.yml)) and not changed; reading Mac programs and disk images, a game's windows and its network, and Steam for Mac games are taken from its app ([com/K1rAQu/Machlator](../app/src/main/java/com/K1rAQu/Machlator)). Its frame generation and FSR 4 parts are GPL-3.0; the OpenGL for such games is Mesa's (MIT). The licences lie beside the engine.
+Mac games run on [Machlator](https://github.com/K1rAQu/Machlator) by K1rAQu (MIT): its engine is built from its source ([mac.yml](../.github/workflows/mac.yml)) with two small changes of ours ([mac](../mac)); programs for Intel Macs are translated by [AArchX](https://github.com/mont127/AArchX) by mont127 (LGPL-2.1 or later), a part of it that stays a library of its own (libocerz.so); reading Mac programs and disk images, a game's windows and its network, and Steam for Mac games are taken from its app ([com/K1rAQu/Machlator](../app/src/main/java/com/K1rAQu/Machlator)). Its frame generation and FSR 4 parts are GPL-3.0; the OpenGL for such games is Mesa's (MIT). The licences lie beside the engine.
 
 ## Retro
 
@@ -42,6 +42,10 @@ The drawings of the consoles are from the theme Systematic by [baxysquare](https
 ## Parts taken from Bannerlator
 
 Frame generation, screen effects and their sources: [native/bannerlator](../native/bannerlator/README.md).
+
+Preparing shaders: [Fossilize](https://github.com/ValveSoftware/Fossilize) by Valve (MIT) writes down which shaders a game builds and builds them again before a start; built by [fossilize.yml](../.github/workflows/fossilize.yml). The idea of doing it before a start is from [DroidDeck](https://gitlab.com/droiddeck/DroidDeck), on work by Oldair13, by way of Bannerlator.
+
+The translator's changes (less memory, a kept code store that mends itself) are [DroidDeck](https://gitlab.com/droiddeck/DroidDeck)'s, by Kurt Himebauch and others: [translator.yml](../.github/workflows/translator.yml).
 
 For Mali chips: the shaders that convert PC textures are from [MaliBridge](https://github.com/ASEbrahim/MaliBridge) by ASEbrahim (GPL-3.0), with parts by Lee Gao (MIT) and Sergii Kudlai (MIT), see [native/dgvk/shaders](../native/dgvk/shaders/README.md). Its idea to keep them packed on the chip goes back to Lee Gao's [bcn_layer](https://github.com/leegao/bcn_layer). Offered for download, not part of the app: PanVK drivers by zenithblue, FristOneRR, GunaCharanTeja, faux123, HonoVK, DanishSalute and MrClone22, and GunaCharanTeja's DXML.
 - [comet](https://github.com/imLinguin/comet) by Paweł Lidwin (imLinguin) and contributors, Apache-2.0: answers GOG games in GOG Galaxy's place (native/comet); its message formats are from [gog_protocols](https://github.com/Yepoleb/gog_protocols) by Yepoleb, CC0

@@ -186,3 +186,87 @@ struct ipv4_route_data
 """),
        ('if (!(fp = fopen( "/proc/net/route", "r" ))) return', 'if (!(fp = fopen( "/proc/net/route", "r" )) && !(fp = routes_from_addresses( AF_INET ))) return'),
        ('if (!(fp = fopen( "/proc/net/ipv6_route", "r" )))\n', 'if (!(fp = fopen( "/proc/net/ipv6_route", "r" )) && !(fp = routes_from_addresses( AF_INET6 )))\n'))
+
+# On devices that are less strict (SELinux "permissive": AYN's Odin 3) the lists can be read, but Android keeps the way to
+# the internet in tables of its own that they leave out. Then it is as if they were hidden. Halo Infinite: "no internet".
+change("dlls/nsiproxy.sys/ip.c", "static FILE *open_routes",
+       ("struct ipv4_route_data\n{\n", """#ifdef __linux__
+static FILE *open_routes( const char *name, int family )
+{
+    FILE *fp = fopen( name, "r" ), *own;
+    unsigned int dest, hop, flags;
+    char line[512], hop6[33];
+    BOOL out = FALSE;
+
+    while (fp && !out && fgets( line, sizeof(line), fp ))
+    {
+        if (family == AF_INET) out = sscanf( line, "%*s %x %x %x", &dest, &hop, &flags ) == 3 && !dest && hop && (flags & RTF_GATEWAY);
+        else out = sscanf( line, "00000000000000000000000000000000 00 %*s %*s %32s", hop6 ) == 1 && strspn( hop6, "0" ) != 32;
+    }
+    if (!out && (own = routes_from_addresses( family )))
+    {
+        if (fp) fclose( fp );
+        return own;
+    }
+    if (fp) rewind( fp );
+    return fp;
+}
+#endif
+
+struct ipv4_route_data
+{
+"""),
+       ('if (!(fp = fopen( "/proc/net/route", "r" )) && !(fp = routes_from_addresses( AF_INET ))) return', 'if (!(fp = open_routes( "/proc/net/route", AF_INET ))) return'),
+       ('if (!(fp = fopen( "/proc/net/ipv6_route", "r" )) && !(fp = routes_from_addresses( AF_INET6 )))\n', 'if (!(fp = open_routes( "/proc/net/ipv6_route", AF_INET6 )))\n'))
+
+# From newer Wine (2026-04-30, "Don't count segments being allocated when reporting vector capacity", with its later
+# corrections of the sizes): a list that several threads add to handed out the mark of a part another thread was still
+# making as if it were memory. Halo Infinite wrote to it while loading its main menu.
+name = "dlls/concrt140/details.c"
+p = wine / name
+s = p.read_text()
+if "|| this->segment[i] == SEGMENT_ALLOC_MARKER)\n            return" not in s:
+    for old, new, n in (
+        ("        if(!this->segment[i])\n            return !i ? 0 : 1 << i;", "        if(!this->segment[i] || this->segment[i] == SEGMENT_ALLOC_MARKER)\n            return !i ? 0 : 1 << i;", 1),
+        ("this->allocator(this, element_size * (1 << this->first_block))", "this->allocator(this, 1 << this->first_block)", 1),
+        ("this->allocator(this, element_size * (1 << seg))", "this->allocator(this, 1 << seg)", 1),
+        ("(BYTE**)this->segment[0]\n                        + element_size", "(BYTE *)this->segment[0]\n                        + element_size", 1),
+        ("(BYTE**)this->segment[", "(BYTE*)this->segment[", 5),
+        ("(BYTE**)v->segment[", "(BYTE*)v->segment[", 1),
+    ):
+        assert s.count(old) == n, (name, old, s.count(old))
+        s = s.replace(old, new)
+    assert "(BYTE**)" not in s.split("SEGMENT_ALLOC_MARKER ((void*)1)")[1].split("_Concurrent_vector_base_v4__Internal_swap")[0]
+    p.write_text(s)
+    print("fixed", name)
+
+# Its twin for programs made with Visual C++ 2010 to 2013 has the right sizes already.
+p = wine / "dlls/msvcp90/details.c"
+s = p.read_text()
+if "|| this->segment[i] == SEGMENT_ALLOC_MARKER)\n            return" not in s:
+    old = "        if(!this->segment[i])\n            return !i ? 0 : 1 << i;"
+    assert s.count(old) == 1, p
+    p.write_text(s.replace(old, "        if(!this->segment[i] || this->segment[i] == SEGMENT_ALLOC_MARKER)\n            return !i ? 0 : 1 << i;"))
+    print("fixed", p)
+
+# Windows empties the answer first: a program that finds no saved sign-in, and then gives the list back, gives back
+# nothing. Halo Infinite looks twice with one variable, for entries of two kinds, and gave the first list back twice.
+change("dlls/advapi32/cred.c", "*Credentials = NULL;  /* DirectGames */",
+       ("""    char *buffer;
+    BYTE key_data[KEY_SIZE];
+
+    TRACE("(%s, 0x%lx, %p, %p)\\n", debugstr_w(Filter), Flags, Count, Credentials);
+""", """    char *buffer;
+    BYTE key_data[KEY_SIZE];
+
+    TRACE("(%s, 0x%lx, %p, %p)\\n", debugstr_w(Filter), Flags, Count, Credentials);
+
+    *Count = 0;
+    *Credentials = NULL;  /* DirectGames */
+"""),
+       ("""    TRACE("(%s, 0x%lx, %p, %p)\\n", debugstr_a(Filter), Flags, Count, Credentials);
+""", """    TRACE("(%s, 0x%lx, %p, %p)\\n", debugstr_a(Filter), Flags, Count, Credentials);
+
+    *Count = 0;
+    *Credentials = NULL;
+"""))

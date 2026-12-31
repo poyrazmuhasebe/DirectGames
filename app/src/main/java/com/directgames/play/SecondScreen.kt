@@ -46,7 +46,7 @@ import kotlinx.coroutines.delay
  * the game's picture and lies in [home] otherwise. The window there never takes the keys, so the controller stays
  * with the game. [moved]: the game is on another screen now.
  */
-class SecondScreen(private val a: ComponentActivity, private val home: FrameLayout, private val stage: View, private val panel: @Composable () -> Unit, /** Belongs to the game, too, and lies below the panel wherever that is. */ private val under: View? = null, private val side: Side = Usual, private val moved: () -> Unit) {
+class SecondScreen(private val a: ComponentActivity, private val home: FrameLayout, private val stage: View, private val panel: @Composable () -> Unit, /** Belongs to the game, too, and lies below the panel wherever that is. */ private val under: View? = null, private val side: Side = Usual, /** Whether it is used: [AUTO], [ON] or [OFF]. */ private val mode: () -> String = { Settings.second }, private val moved: () -> Unit) {
     /** On which screen the game is, for one that is built in ([own]) and one that is plugged in. */
     interface Side { fun swapped(own: Boolean): Boolean; fun swapped(own: Boolean, v: Boolean) }
     object Usual : Side { override fun swapped(own: Boolean) = Settings.secondSwapped(own); override fun swapped(own: Boolean, v: Boolean) = Settings.setSecondSwapped(own, v) }
@@ -75,6 +75,9 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
             touch -> Kind.TOUCH
             else -> Kind.OTHER
         }
+
+        /** There is another screen now, used or not. */
+        fun any(c: android.content.Context) = c.getSystemService(DisplayManager::class.java).getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).any { it.isValid }
 
         private val TWO = listOf("Retroid Pocket Duo", "AYN Thor")
         private val type = runCatching { Display::class.java.getMethod("getType") }.getOrNull()
@@ -143,7 +146,7 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
         val all = displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION).filter { it.isValid && it.displayId != own }
         there = all.isNotEmpty()
         val kinds = all.map(::kindOf)
-        val at = pick(Settings.second, kinds)
+        val at = pick(mode(), kinds)
         val want = at?.let { all[it] }
         if (want?.displayId == other?.display?.displayId) return
         leave()
@@ -202,8 +205,6 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
         moved()
     }
 
-    fun choose(mode: String) { Settings.second = mode; refresh() }
-
     fun sleep(on: Boolean) { dark = on; Settings.secondDark = on }
 
     /** The panel's screen gives light, or is as dark as it can be. */
@@ -227,7 +228,7 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
     /** Hands a key to the panel. What it does not want of a controller's buttons Android then offers once more as an ordinary key. */
     fun press(e: KeyEvent): Boolean {
         val v = ear ?: return false
-        mode.requestInputMode(InputMode.Keyboard)
+        used.requestInputMode(InputMode.Keyboard)
         if (!v.hasFocus()) v.requestFocus()
         val back = e.keyCode == KeyEvent.KEYCODE_BUTTON_B || e.keyCode == KeyEvent.KEYCODE_BACK || e.keyCode == KeyEvent.KEYCODE_ESCAPE
         if (v.dispatchKeyEvent(e)) return true
@@ -241,7 +242,7 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
         override val inputMode get() = now
         override fun requestInputMode(inputMode: InputMode): Boolean { now = inputMode; return true }
     }
-    private val mode = Mode()
+    private val used = Mode()
 
     private inner class Other(d: Display) : Presentation(a, d, R.style.Game) {
         val root = FrameLayout(context)
@@ -289,7 +290,7 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
         fun panel() {
             val v = ComposeView(context).apply {
                 defaultFocusHighlightEnabled = false
-                setContent { CompositionLocalProvider(LocalInputModeManager provides mode, LocalFloor provides floor) { InterceptPlatformTextInput(writing) { this@SecondScreen.panel() } } }
+                setContent { CompositionLocalProvider(LocalInputModeManager provides used, LocalFloor provides floor) { InterceptPlatformTextInput(writing) { this@SecondScreen.panel() } } }
             }
             panel = v
             root.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -298,7 +299,7 @@ class SecondScreen(private val a: ComponentActivity, private val home: FrameLayo
         fun empty() { panel?.disposeComposition(); panel = null; root.removeAllViews() }
 
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-            if (e.actionMasked == MotionEvent.ACTION_DOWN) mode.requestInputMode(InputMode.Touch)
+            if (e.actionMasked == MotionEvent.ACTION_DOWN) used.requestInputMode(InputMode.Touch)
             return super.dispatchTouchEvent(e)
         }
 

@@ -37,8 +37,15 @@ pub fn app(game: &Owned) -> Res<u32> { game.app.parse().ok().or(game.steam).filt
 struct Game { info: Arc<KVNode>, depots: Vec<Depot>, extras: Vec<Extra>, owned: HashSet<u32> }
 struct Extra { id: u32, name: String, on: bool }
 
+/// A developer can take a release away at any time. Nothing else is taken in its place without the user's word.
+pub fn there(info: &KVNode, build: &Build) -> Res<()> {
+    if build.branch != "public" && info::build_on(info, &build.branch).is_empty() { return Err(says("Steam no longer offers this release")); }
+    Ok(())
+}
+
 fn game(s: &Session, lib: &Library, app: u32, new: bool, build: &Build) -> Res<Game> {
     let info = lib.info(s, app, new)?;
+    there(&info, build)?;
     let owned = library::ids(&lib.licensed(s)?);
     let mut depots = info::depots(app, &info, build);
     depots.retain(|d| d.dlc == 0 || owned.contains(&d.dlc));
@@ -310,7 +317,7 @@ pub fn install(s: &Session, lib: &Library, app: u32, build: &Build, wish: &Wish,
 
     // Extras that have no files are there by belonging to the account.
     let has: HashSet<u32> = g.owned.iter().copied().filter(|o| extras.contains(o) || !g.depots.iter().any(|d| d.dlc == *o)).collect();
-    let mut programs = info::programs(&g.info, &has);
+    let mut programs = info::programs(&g.info, &has, &build.branch);
     for p in &mut programs { if let Some(real) = find(folder, &p.exe) { p.exe = real.strip_prefix(folder).ok().and_then(|r| r.to_str()).unwrap_or(&p.exe).to_string(); } }
     let there: Vec<_> = programs.iter().filter(|p| folder.join(&p.exe).is_file()).cloned().collect();
     let programs: Vec<Value> = there.iter().map(|p| p.write()).collect();
@@ -436,8 +443,8 @@ pub fn file(s: &Session, lib: &Library, app: u32, name: &str, to: &Path, task: &
     Err(says("Steam does not have this file"))
 }
 
-/// Whether the game's Mac files hold a program for ARM: found out from its first piece, before anything is loaded.
-pub fn mac(s: &Session, lib: &Library, app: u32, task: &dyn Task) -> Res<Option<bool>> {
+/// Which processor the game's Mac files are for ([`crate::shop::mac_cpu`]; None = it has none): found out from a first piece, before anything is loaded.
+pub fn mac(s: &Session, lib: &Library, app: u32, task: &dyn Task) -> Res<Option<&'static str>> {
     let build = Build { os: "macos".into(), port: true, ..Default::default() };
     let i = lib.info(s, app, false)?;
     // What stands without a system belongs to all of them; only files named for a Mac make a Mac game.
@@ -451,7 +458,7 @@ pub fn mac(s: &Session, lib: &Library, app: u32, task: &dyn Task) -> Res<Option<
     let mut servers = vec![];
     let mut seen = None;
     for d in depots.iter().rev() {
-        let look = |servers: &mut Servers| -> Result<Option<bool>, Bad> {
+        let look = |servers: &mut Servers| -> Result<Option<&'static str>, Bad> {
             let Some((mut m, key)) = files(s, d, servers, task)? else { return Ok(None) };
             let names: Vec<String> = crate::shop::mac_programs(m.files.iter().filter(|f| f.linktarget.is_empty()).map(|f| (f.filename.as_str(), f.size))).into_iter().map(Into::into).collect();
             let Some(name) = names.first() else { return Ok(None) };
@@ -463,13 +470,13 @@ pub fn mac(s: &Session, lib: &Library, app: u32, task: &dyn Task) -> Res<Option<
             let Some(first) = f.chunks.first() else { return Ok(None) };
             (f.size, f.sha_content, f.filename) = (first.cb_original as u64, first.sha.clone(), "head".into());
             write(&m, &key, &dir, servers, task, &|_, _, _| {})?;
-            Ok(crate::shop::arm(&std::fs::read(dir.join("head")).unwrap_or_default()))
+            Ok(crate::shop::mac_cpu(&std::fs::read(dir.join("head")).unwrap_or_default()))
         };
         let r = match look(&mut servers) { Err(Bad::Again(_)) => { servers.clear(); look(&mut servers) } r => r };
         match r { Ok(Some(a)) => { seen = Some(a); break; } Ok(None) => {} Err(Bad::Again(w) | Bad::Say(w)) => { let _ = std::fs::remove_dir_all(&dir); return Err(w); } }
     }
     let _ = std::fs::remove_dir_all(&dir);
-    Ok(Some(seen.unwrap_or(false)))
+    Ok(Some(seen.unwrap_or("")))
 }
 
 /// Our own notes; no part of a game may overwrite them.

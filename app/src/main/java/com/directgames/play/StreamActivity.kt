@@ -340,6 +340,7 @@ class StreamActivity : PlayScreen(), Stream.Told {
 
     override val gameView: View get() = view
     override fun closeMenu() = close()
+    override fun pad(s: PadState?) { if (inGame || s == null) pads?.screen(s) }
     override val busy get() = !playing || problem != null
     override val art get() = game.art.takeIf { it.isFile } ?: game.picture()
     private var read = 0f to 0f

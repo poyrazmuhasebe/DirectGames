@@ -22,7 +22,7 @@ jobs:
         run: |
           read -r end sha < <(gh run view "$RUN" --json conclusion,headSha -q '.conclusion+" "+.headSha')
           test "$end" = success
-          git diff --exit-code --stat "$sha" "$GITHUB_SHA" -- . ':!docs' ':!README.md' ':!PROGRESS_LOG.md' ':!.github'
+          git diff --exit-code --stat "$sha" "$GITHUB_SHA" -- . ':!docs' ':!README.md' ':!PROGRESS_LOG.md' ':!.github' ':!online'
       - name: Highlights for the app's own update page
         run: |
           python3 - "docs/releases/${TAG#v}.md" <<'E'

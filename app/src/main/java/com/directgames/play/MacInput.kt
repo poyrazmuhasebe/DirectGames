@@ -33,6 +33,9 @@ class MacInput(private val size: () -> Pair<Int, Int>, private val points: Pair<
     private var x = 0.5f
     private var y = 0.5f
 
+    /** Puts the arrow where the game has its pointer: in the middle at the start, and again when the picture changes its size. */
+    fun place() = moved(x, y)
+
     override fun pointer(flags: Int, x: Float, y: Float, wheel: Int) {
         val (w, h) = size()
         if (w <= 0 || h <= 0) return
@@ -70,6 +73,44 @@ class MacInput(private val size: () -> Pair<Int, Int>, private val points: Pair<
     }
 
     override fun text(unit: Int) = MachlatorJni.nativeText(unit.toChar().toString())
+}
+
+/**
+ * What fingers say, no quicker than a hand with a mouse: a menu that wants the pointer on an entry before it takes a
+ * click may see both in one picture and take the entry before, and a tap was over before a game had looked.
+ * Everything keeps its order. Not for a real mouse.
+ */
+class Unhurried(private val send: (flags: Int, x: Float, y: Float, wheel: Int) -> Unit, private val later: (Long, () -> Unit) -> Unit, private val now: () -> Long = android.os.SystemClock::uptimeMillis) {
+    companion object {
+        /** From the pointer's jump to the click, and from there to its end. */
+        const val LOOK = 60L
+        const val HOLD = 40L
+        private const val DOWN = Screen.LEFT_DOWN or Screen.RIGHT_DOWN or Screen.MIDDLE_DOWN
+        private const val UP = Screen.LEFT_UP or Screen.RIGHT_UP or Screen.MIDDLE_UP
+        private const val PLACE = Screen.MOVE or Screen.ABSOLUTE
+    }
+    private class Said(val flags: Int, val x: Float, val y: Float, val wheel: Int)
+    private val waiting = ArrayDeque<Said>()
+    private var asleep = false
+    private var placed = -LOOK
+    private var pressed = -HOLD
+    private var held = false
+    private var atX = -1f; private var atY = -1f
+
+    fun take(flags: Int, x: Float, y: Float, wheel: Int) { waiting += Said(flags, x, y, wheel); if (!asleep) go() }
+
+    private fun go() {
+        while (true) {
+            val s = waiting.firstOrNull() ?: return
+            val wait = when { s.flags and DOWN != 0 -> placed + LOOK; s.flags and UP != 0 -> pressed + HOLD; else -> 0 } - now()
+            if (wait > 0) { asleep = true; later(wait) { asleep = false; go() }; return }
+            waiting.removeFirst()
+            if (s.flags and PLACE == PLACE) { if (!held && (s.x != atX || s.y != atY)) placed = now(); atX = s.x; atY = s.y }
+            if (s.flags and DOWN != 0) { pressed = now(); held = true }
+            if (s.flags and UP != 0) held = false
+            send(s.flags, s.x, s.y, s.wheel)
+        }
+    }
 }
 
 /** The controller of a Mac game. The Mac knows one; a game that does not listen to it gets a mouse and keys instead. */

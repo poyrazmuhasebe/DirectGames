@@ -59,14 +59,23 @@ import kotlin.math.roundToInt
 class GameActivity : PlayScreen() {
     companion object {
         private const val CLOSING = "Closing the game"
+        private const val LONG_MS = 240_000L
 
         /** Starts [game], or [program] in the game's Windows folder, or only its [desktop]. */
         fun open(context: Context, game: GameEntry, program: java.io.File? = null, desktop: Boolean = false, /** How a Steam game starts this time. */ how: String? = null, offline: Boolean = false, battleye: Boolean? = null) =
-            if (game.mac) MacActivity.open(context, game) else context.startActivity(Intent(context, GameActivity::class.java).putExtra("how", how).apply { battleye?.let { putExtra("battleye", it) } }.putExtra("offline", offline).putExtra("game", game.id).putExtra("program", program?.path).putExtra("desktop", desktop))
+            if (com.directgames.core.Move.moves(game.id)) android.widget.Toast.makeText(context, com.directgames.core.Words.of("The game is being moved"), android.widget.Toast.LENGTH_LONG).show()
+            else if (game.mac) MacActivity.open(context, game) else context.startActivity(Intent(context, GameActivity::class.java).putExtra("how", how).apply { battleye?.let { putExtra("battleye", it) } }.putExtra("offline", offline).putExtra("game", game.id).putExtra("program", program?.path).putExtra("desktop", desktop))
     }
 
     var game by mutableStateOf<GameEntry?>(null); private set
     var loading by mutableStateOf(true); private set
+    /** The first start of a game that stays black for minutes says so, also over its black picture. */
+    var longStart by mutableStateOf(false); private set
+    private var longUntil = 0L
+    private fun begun(g: GameEntry) = java.io.File(Runner.caches(g), "begun.txt")
+    /** Another driver builds them anew: in this Wine it comes with the package. */
+    private fun begunWith(g: GameEntry) = EasyAntiCheat.driver + " " + (g.parts[PartType.DRIVER] ?: "")
+    private fun longStarted() { if (longStart) { longStart = false; game?.let { g -> runCatching { begun(g).apply { parentFile?.mkdirs() }.writeText(begunWith(g)) } } } }
     override var menu by mutableStateOf(false)
     /** The menu opens again as it was left. */
     override val picks = Picks()
@@ -109,6 +118,8 @@ class GameActivity : PlayScreen() {
             ?.let { g -> val how = intent.getStringExtra("how"); if (how == null) g else g.copy(origin = g.origin?.copy(options = g.origin.options + ("start" to how) + ("offline" to if (intent.getBooleanExtra("offline", false)) "on" else "off"))) }
         if (entry == null) { finish(); return }
         game = entry
+        longStart = !desktop && Fixes.long(Fixes.of(entry)) && runCatching { begun(entry).readText() }.getOrNull() != begunWith(entry)
+        com.directgames.core.Move.screens[this] = entry.id
         Handling.now = Handling.of(entry)
         turnTo()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -183,6 +194,22 @@ class GameActivity : PlayScreen() {
         ui.post { step = ""; progress = 0f }
     }
 
+    /** Shaders are being built before the start; the user may not want to wait. */
+    var skips by mutableStateOf(false); private set
+    @Volatile private var skipped = false
+    fun skip() { skipped = true; skips = false }
+
+    /** After a new driver a game's shaders are built before it starts, not while it is played. */
+    private fun shaders(entry: GameEntry) {
+        val driver = Components.chosen(PartType.DRIVER, entry.parts[PartType.DRIVER]) ?: return
+        skipped = false
+        ui.post { bar = null }
+        try {
+            com.directgames.core.Shaders.prepare(entry, Runner.caches(entry), driver) { f -> ui.post { skips = !skipped; step = "Preparing shaders"; progress = f }; !skipped && !ending }
+        } catch (e: Exception) { android.util.Log.w("DirectGames", "shaders", e) }
+        ui.post { skips = false; step = ""; progress = 0f }
+    }
+
     /** Both the saves here and those in the cloud are new: the user says which count. */
     class Question(val here: Long, val there: Long) { internal val answer = java.util.concurrent.CompletableFuture<CloudSaves.Side>() }
     var question by mutableStateOf<Question?>(null); private set
@@ -214,6 +241,7 @@ class GameActivity : PlayScreen() {
     /** What Steam has to say while the game runs. */
     val notes = androidx.compose.runtime.mutableStateListOf<Note>()
     val steam by lazy { SteamPlace(store = game?.origin?.store ?: StoreId.STEAM) }
+    override val shop get() = game?.takeIf { !desktop && (it.origin?.store == StoreId.STEAM || it.origin?.store == StoreId.GOG) }?.let { com.directgames.ui.StorePage(steam, it.origin!!.app, it.name) }
     private fun chime() {
         runCatching { android.media.MediaPlayer.create(this, com.directgames.R.raw.unlocked, android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build(), 0)?.apply { setVolume(0.6f, 0.6f); setOnCompletionListener { it.release() }; start() } }
     }
@@ -247,6 +275,8 @@ class GameActivity : PlayScreen() {
                 slow = true
             }
             fetch(Runner.windowsParts(entry) + extra)
+            if (ending) { ui.post { finish() }; return }
+            if (intent.getStringExtra("program") == null && !desktop) shaders(entry)
             if (ending) { ui.post { finish() }; return }
             val began = System.currentTimeMillis()
             val shaders = Runner.knowsShaders(entry)
@@ -296,6 +326,7 @@ class GameActivity : PlayScreen() {
             trace?.end(android.os.SystemClock.elapsedRealtime())
             writer.shutdown()
             runCatching { writer.awaitTermination(2, java.util.concurrent.TimeUnit.SECONDS) }
+            if (shown && !desktop && program == null) Components.chosen(PartType.DRIVER, entry.parts[PartType.DRIVER])?.let { d -> runCatching { com.directgames.core.Shaders.played(Runner.caches(entry), d) }.onFailure { android.util.Log.w("DirectGames", "shaders", it) } }
             Logs.end(this, r.record, entry, frames, if (ending) ended else if (shown) "by itself" else why)
             // The log names a file we can bring: get it and try once more.
             if (!shown && !ending && !desktop && missing != null && missing !in extra && missing !in Runner.windowsParts(entry)) {
@@ -392,6 +423,13 @@ class GameActivity : PlayScreen() {
     // ---- the other screen
 
     override fun closeMenu() { menu = false }
+    override val deck get() = Deck.of(game?.deck)
+    override fun deck(all: List<Big>) = keep { it.copy(deck = Deck.text(all)) }
+    override var secondOwn: String?
+        get() = game?.second
+        set(v) = keep { it.copy(second = v) }
+    override fun pad(s: PadState?) { if (inGame || s == null) pads?.screen(s) }
+    override fun typeHere() = keyboard()
     override val busy get() = loading || problem != null || editor != null || tuner != null
     override val halted get() = paused
     override fun goOn() = resume()
@@ -463,8 +501,9 @@ class GameActivity : PlayScreen() {
                 else if (fullAt == 0L) {
                     progress = l.at(now - startedAt, there, s.built)
                     if (there && !preparing(s)) { l.done(s.built); progress = 1f; fullAt = now }
-                } else if (now - fullAt >= 250) { loading = false; step = ""; if (!desktop) hudOn = true }
+                } else if (now - fullAt >= 250) { loading = false; step = ""; longUntil = now + LONG_MS; if (!desktop) hudOn = true }
             }
+            if (longStart && !loading && System.currentTimeMillis() > longUntil) longStarted()
             speed.tell(if (paused || leaving || ending || problem != null) Speed.State.NONE else if (loading) Speed.State.STARTING else Speed.State.PLAYING)
             // What was still starting when the user left.
             if (away) pause()
@@ -865,6 +904,7 @@ class GameActivity : PlayScreen() {
     }
 
     override fun onDestroy() {
+        com.directgames.core.Move.screens -= this
         ui.removeCallbacks(tick)
         Engine.listeners -= news
         writer.shutdown()
@@ -958,6 +998,7 @@ class GameActivity : PlayScreen() {
             if (menuThere(e)) return second.press(e)
             return super.dispatchKeyEvent(e)
         }
+        if (down) longRead()
         when (e.keyCode) {
             KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER -> return super.dispatchKeyEvent(e)
             KeyEvent.KEYCODE_BACK -> {
@@ -981,7 +1022,11 @@ class GameActivity : PlayScreen() {
 
     private val finger = Touch(Screen::pointer, { ms, then -> ui.postDelayed(then, ms) }) { view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }
 
+    /** A key or a finger takes the text away, but not before it can have been read. */
+    private fun longRead() { if (longStart && !loading && System.currentTimeMillis() > longUntil - LONG_MS + 15_000) longStarted() }
+
     private fun touch(e: MotionEvent) {
+        longRead()
         pressedAt = System.currentTimeMillis()
         if (e.source and InputDevice.SOURCE_MOUSE == InputDevice.SOURCE_MOUSE) { mouse(e); return }
         finger.touch(e, relative || Handling.now.touchpad, minOf(view.width, view.height).toFloat())

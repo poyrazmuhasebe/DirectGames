@@ -1,0 +1,20 @@
+# Clears away packed parts nobody needs any more, see pack/drafts.sh.
+name: drafts
+on:
+  schedule: [{ cron: '41 8 * * *' }]
+  workflow_dispatch:
+    inputs:
+      delete: { description: 'Delete them, not only list them', type: boolean, default: false }
+permissions:
+  contents: write
+concurrency: { group: drafts }
+jobs:
+  drafts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, filter: 'blob:none' }
+      - run: bash pack/drafts.sh ${{ (github.event_name == 'schedule' || inputs.delete) && 'delete' || '' }} | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash

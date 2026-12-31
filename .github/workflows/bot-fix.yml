@@ -1,0 +1,110 @@
+name: Bot fix
+
+# A fix BannerBot wrote because Banner asked for it in Discord: it pushes a branch bot/..., this opens a draft pull
+# request and builds a test app, signed like a release, so they install over one and a release installs over them.
+# Nothing here merges or publishes. The key is only in the last job, which runs none of the branch's code.
+on:
+  push:
+    branches: ['bot/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      label: ${{ steps.what.outputs.label }}
+      code: ${{ steps.what.outputs.code }}
+    steps:
+    - uses: actions/checkout@v4
+      with: { fetch-depth: 0, filter: 'blob:none', persist-credentials: false }
+    - name: Only the app's own source
+      run: |
+        git show origin/main:.github/bot-fix-check.sh > "$RUNNER_TEMP/check.sh"
+        bash "$RUNNER_TEMP/check.sh" origin/main HEAD
+    - name: Label and versionCode
+      id: what
+      run: |
+        L="${GITHUB_REF_NAME#bot/}"; [[ $L =~ ^[a-z0-9-]{3,40}$ ]]
+        C="$(git log -1 --format='%(trailers:key=Test-Version-Code,valueonly)' | tr -d '[:space:]')"; [[ $C =~ ^[0-9]{0,6}$ ]]
+        echo "label=$L" >> "$GITHUB_OUTPUT"; echo "code=$C" >> "$GITHUB_OUTPUT"
+
+  pull-request:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { contents: read, pull-requests: write }
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+    steps:
+    - uses: actions/checkout@v4
+      with: { fetch-depth: 0, filter: 'blob:none', persist-credentials: false }
+    - name: Open it as a draft, once
+      run: |
+        [ -z "$(gh pr list --head "$GITHUB_REF_NAME" --state open --json number --jq '.[].number')" ] || exit 0
+        first="$(git rev-list --reverse origin/main..HEAD | head -1)"
+        git log -1 --format=%b "$first" | sed '/^Test-Version-Code:/d' > "$RUNNER_TEMP/body.md"
+        printf '\n---\nMade by BannerBot because The412Banner asked for it in Discord. Test app: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$RUNNER_TEMP/body.md"
+        gh pr create --draft --base main --head "$GITHUB_REF_NAME" --title "$(git log -1 --format=%s "$first")" --body-file "$RUNNER_TEMP/body.md"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/app.yml
+    with:
+      version_code: ${{ needs.check.outputs.code }}
+    secrets:
+      GRADLE_ENCRYPTION_KEY: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+
+  sign:
+    needs: [check, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: write, actions: write }  # contents: the packed parts are a draft release
+    env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}', LABEL: '${{ needs.check.outputs.label }}', CODE: '${{ needs.check.outputs.code }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: DirectGames-app-only, path: app-only }
+      - name: Put together and sign, as release.yml does
+        env: { KS: '${{ secrets.DIRECTGAMES_KEYSTORE_B64 }}', DG_KEYSTORE_PASSWORD: '${{ secrets.DIRECTGAMES_KEYSTORE_PASSWORD }}' }
+        run: |
+          read -r name sum < pack/PARTS
+          gh release download "$name" -D "$RUNNER_TEMP/base"
+          echo "$sum  $RUNNER_TEMP/base/base.json" | sha256sum -c
+          export DG_KEYSTORE="$RUNNER_TEMP/key.p12"; (umask 077; printf %s "$KS" | base64 -d > "$DG_KEYSTORE"); test -s "$DG_KEYSTORE"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1); export PATH="$tools:$PATH"
+          mkdir out
+          while read -r v p; do
+            n="-$v"; [ "$v" = plain ] && n=
+            [ -z "$n" ] || python3 -I pack/variant.py app-only/DirectGames.apk "$v" "$RUNNER_TEMP/v.apk"
+            [ -n "$n" ] || cp app-only/DirectGames.apk "$RUNNER_TEMP/v.apk"
+            mkdir "out/$v"; f="out/$v/DirectGames-$LABEL$n.apk"
+            sh pack/apk.sh "$RUNNER_TEMP/v.apk" "$RUNNER_TEMP/base" "$f"
+            aapt2 dump badging "$f" | head -1 | grep "^package: name='$p' versionCode='${CODE:-[0-9]*}'"
+          done < <(echo "plain com.directgames"; cat pack/variants)
+          rm "$DG_KEYSTORE"; find out -name "*.idsig" -delete; find out -type f
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}', path: out/plain, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}-PuBG', path: out/PuBG, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}-AnTuTu', path: out/AnTuTu, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}-AnTuTu-Full', path: out/AnTuTu-Full, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}-CrossFire', path: out/CrossFire, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}-Ludashi', path: out/Ludashi, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'DirectGames-${{ needs.check.outputs.label }}-Genshin', path: out/Genshin, if-no-files-found: error, retention-days: 14, compression-level: 0 }
+      - name: Take the unfinished one away
+        continue-on-error: true
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "DirectGames-app-only") | .id' | while read -r a; do gh api -X DELETE "repos/$GH_REPO/actions/artifacts/$a"; done

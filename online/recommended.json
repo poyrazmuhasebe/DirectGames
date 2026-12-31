@@ -1,0 +1,17 @@
+{
+  "about": "What DirectGames recommends at the moment (core/Recommended.kt, from version code 45 on). A new driver here reaches everybody who has not picked another one, at the latest an hour after the app was opened; putting the old lines back takes it away again. driver: for normal games. linuxDriver: for games with Easy Anti-Cheat, fetched right before one starts. linux: the whole package around it, only when more than the driver changes. Tried on a device first.",
+  "driver": {
+    "name": "Banners-Turnip AIO 20261230-r4",
+    "app": 45,
+    "url": "https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261230-r4/Turnip-v27.0.0-20261230-r4-Banners-AIO.zip",
+    "bytes": 2709041,
+    "sha256": "0c0fafa4a268aa0123cc965abd5cad8019bf7c1d13a8e5fb2af966a8d176e73f"
+  },
+  "linuxDriver": {
+    "name": "Banners-Turnip AIO 20261230-r4",
+    "app": 45,
+    "url": "https://github.com/The412Banner/Banners-Turnip/releases/download/v27.0.0-20261230-r4/Turnip-v27.0.0-20261230-r4-Banners-AIO-Linux.zip",
+    "bytes": 3363285,
+    "sha256": "a53190196f6a7620c91d5d15f7d2cddb0e9b33406d61f37c58c930009d554085"
+  }
+}

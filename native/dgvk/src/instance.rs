@@ -1,7 +1,7 @@
 //! Instance and device creation: hides the driver's own window extensions and adds what our screen
 //! buffers need.
 
-use crate::{api, driver, fill, log, memory, shaders, swapchain, textures, timing};
+use crate::{api, driver, fill, log, memory, record, shaders, swapchain, textures, timing};
 use ash::vk::{self, Handle};
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr};
@@ -174,7 +174,7 @@ pub unsafe extern "system" fn create_instance(info: *const vk::InstanceCreateInf
     copy.pp_enabled_extension_names = list.as_mut_ptr();
     copy.enabled_extension_count = list.len() as u32;
     copy.enabled_layer_count = 0;
-    match e.create_instance(&copy, None) {
+    match record::instance(&copy).unwrap_or_else(|| e.create_instance(&copy, None)) {
         Ok(raw) => {
             *out = raw.handle();
             INSTANCES.lock().unwrap().push(Arc::new(Instance { raw, api: api::of(&app) }));
@@ -256,7 +256,7 @@ pub unsafe extern "system" fn create_device(gpu: vk::PhysicalDevice, info: *cons
     let pointers: Vec<*const c_char> = list.iter().map(|n| n.as_ptr()).collect();
     copy.pp_enabled_extension_names = pointers.as_ptr();
     copy.enabled_extension_count = pointers.len() as u32;
-    let raw = match instance.raw.create_device(gpu, &copy, None) {
+    let raw = match record::device(&instance.raw, gpu, &copy).unwrap_or_else(|| instance.raw.create_device(gpu, &copy, None)) {
         Ok(d) => d,
         Err(r) => { log!("driver refuses a device: {r:?}"); return r; }
     };

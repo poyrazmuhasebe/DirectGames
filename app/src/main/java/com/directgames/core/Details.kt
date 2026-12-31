@@ -34,6 +34,24 @@ object Details {
     internal var offer: (Owned, String?) -> Offer = { o, l -> Shelf.store(o.store).offer(o, l) }
     internal var room: (Context) -> Pair<String, Long>? = { c -> com.directgames.ui.storages(c).map { it.name to Downloads.free(it.dir) }.maxByOrNull { it.second }?.takeIf { it.second > 0 } }
 
+    // ---- its Mac version
+
+    private val MAC_STORES = setOf(StoreId.STEAM, StoreId.GOG, StoreId.EPIC)
+    private val lock = Any()
+    internal var askMac: (Owned) -> String = { o -> Shelf.store(o.store).ask("mac", JSONObject().put("app", o.app).put("game", o.json)) as? String ?: "" }
+
+    /** The processor its files for a Mac are for: "arm", "intel", or null when it has none that runs here. The store is asked once a month. */
+    fun mac(o: Owned, kept: File = File(folder, "mac.json"), now: Long = System.currentTimeMillis(), can: Boolean = Mac.supported): String? {
+        if (!can || o.store !in MAC_STORES) return null
+        fun read() = runCatching { JSONObject(kept.readText()) }.getOrDefault(JSONObject())
+        val known = synchronized(lock) { read().optJSONObject(o.key) }
+        val cpu = if (known != null && now - known.optLong("at") in 0..MONTH) known.optString("cpu") else askMac(o).also { c ->
+            synchronized(lock) { kept.parentFile!!.mkdirs(); val all = read().put(o.key, JSONObject().put("cpu", c).put("at", now)); val part = File(kept.path + ".part"); part.writeText(all.toString()); part.renameTo(kept) }
+        }
+        return cpu.ifEmpty { null }
+    }
+    fun macName(cpu: String) = if (cpu == "intel") "Mac (Intel)" else "Mac"
+
     private const val MONTH = 30L * 24 * 3600 * 1000
     private const val ROOM = 64L shl 20
     private val folder get() = File(Paths.files, "details")
@@ -112,7 +130,7 @@ object Details {
         return n?.takeIf { it > 0 && go() }?.also { sizes[game.id + game.exe] = it }
     }
 
-    private fun place(game: GameEntry): File? = (game.origin?.options?.get("place")?.let(::File) ?: GameNames.own(File(game.exe)))?.takeIf { it.isDirectory }
+    internal fun place(game: GameEntry): File? = (game.origin?.options?.get("place")?.let(::File) ?: GameNames.own(File(game.exe)))?.takeIf { it.isDirectory }
 
     /** Everything below [dir]. Links are not followed. */
     internal fun bytes(dir: File, go: () -> Boolean = { true }): Long {

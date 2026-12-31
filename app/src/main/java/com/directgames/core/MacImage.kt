@@ -46,7 +46,7 @@ class MacImage(val file: File) {
     /** The game in it. Throws when it holds none that runs here. */
     fun look(): DmgInstaller.Found {
         val all = installer.bundlesIn(file)
-        return all.filter { it.foreignCpu == null }.maxByOrNull { it.bytes } ?: throw IOException(if (all.isEmpty()) "No game is in this file" else "Made for Intel Macs only")
+        return all.filter { it.foreignCpu == null }.maxByOrNull { it.bytes } ?: throw IOException(if (all.isEmpty()) "No game is in this file" else Mac.TOO_OLD)
     }
 
     fun install(f: DmgInstaller.Found, storage: File) {
@@ -72,7 +72,7 @@ class MacImage(val file: File) {
         stop = false; problem = null; speed = 0; state = State.WAITING
         if (this !in jobs) jobs += this
         app.startForegroundService(Intent(app, LoadService::class.java))
-        lane.execute { if (!stop) work(make); main.postDelayed({ if (!busy && !Downloads.busy && !Ports.busy && !Updates.loading) app.stopService(Intent(app, LoadService::class.java)) }, 1500) }
+        lane.execute { if (!stop) work(make); main.postDelayed({ if (!busy && !Downloads.busy && !Ports.busy && !Updates.loading && Move.current == null) app.stopService(Intent(app, LoadService::class.java)) }, 1500) }
     }
 
     private fun work(make: () -> DmgInstaller.Plan) {

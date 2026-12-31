@@ -141,6 +141,14 @@ class CoreTest {
         assertTrue("\"DoubleClickSpeed\"=\"300\"" in r.readText())
     }
 
+    @Test fun `a game its anti-cheat starts comes to the desktop that hears the mouse`() {
+        val r = temp.newFile("home.reg").apply { writeText("WINE REGISTRY Version 2\n\n[Software\\\\Wine\\\\Explorer\\\\Desktops] 1\n\"Default\"=\"1280x720\"\n") }
+        repeat(2) { WindowsFolder.home(r) }
+        val t = r.readText()
+        assertTrue(t, Regex("\\[Software\\\\\\\\Wine\\\\\\\\Explorer\\][^\n]*\n\"Desktop\"=\"dg\"\n").containsMatchIn(t))
+        assertEquals(2, t.split("\"Desktop\"").size); assertTrue("\"Default\"=\"1280x720\"" in t)
+    }
+
     @Test fun `saves change over to another Windows folder`() {
         val game = temp.newFolder("g"); val a = File(game, "windows-arm"); val b = File(game, "windows")
         File(a, "drive_c/users/xuser/Documents/s").apply { parentFile!!.mkdirs(); writeText("newer") }
@@ -192,6 +200,15 @@ class CoreTest {
         assertEquals(setOf("mfc140.dll", "mfc140u.dll", "mfc140enu.dll"), to.list()!!.toSet())
         assertArrayEquals(big, File(to, "mfc140.dll").readBytes())
         assertThrows(java.io.IOException::class.java) { WindowsPart.take(exe, "mfc120", File(temp.root, "none")) }
+        // One file alone, and only the processor's own.
+        val one = ByteArray(50) + cabinet(mapOf("a1" to cabinet(mapOf("concrt140.dll_arm64" to "arm".toByteArray(), "concrt140.dll_amd64" to big))))
+        WindowsPart.take(one, "concrt140", File(temp.root, "one"), 1); assertArrayEquals(big, File(temp.root, "one/concrt140.dll").readBytes())
+        assertThrows(java.io.IOException::class.java) { WindowsPart.take(one, "concrt140", File(temp.root, "none")) }
+        // A game that goes through a list of several threads names it, also where two pieces of the file meet.
+        val name = "??1_Concurrent_queue_iterator_base_v4@details@Concurrency@@IEAA@XZ".toByteArray()
+        for (at in listOf(0, 1000, (1 shl 20) - 20, (1 shl 20) - 3)) assertTrue("$at", WindowsPart.walks(File(temp.root, "g$at.exe").apply { writeBytes(ByteArray(at) + name + ByteArray(9)) }))
+        assertFalse(WindowsPart.walks(File(temp.root, "g.exe").apply { writeBytes(ByteArray(1 shl 20) + "_Concurrent_vector_base_v4@".toByteArray()) }))
+        assertEquals(WindowsPart.CONCRT, WindowsPart.bringing("CONCRT140.dll"))
         // The real ones, where they lie at hand.
         val real = File("/tmp/vc/old")
         for ((f, n, bytes) in listOf(Triple("22x64", "mfc140", 5629600), Triple("22x86", "mfc140", 4853888), Triple("12x64", "mfc120", 5608096), Triple("11x86", "mfc110", 4421192))) File(real, "$f.exe").takeIf { it.isFile }?.let {
@@ -1185,6 +1202,41 @@ class CoreTest {
         d.deleteRecursively()
     }
 
+    @Test fun `Easy Anti-Cheat's games are told which of Steam's they are`() {
+        val eac = com.directgames.core.EasyAntiCheat
+        assertEquals("381210", eac.steam(com.directgames.stores.Origin(com.directgames.stores.StoreId.STEAM, "381210"))["SteamAppId"])
+        assertTrue(eac.steam(com.directgames.stores.Origin(com.directgames.stores.StoreId.EPIC, "Sugar")).isEmpty() && eac.steam(null).isEmpty())
+    }
+
+    @Test fun `a game's own logs come along, cleaned`() {
+        val logs = com.directgames.core.GameLogs
+        for (n in listOf("DeadByDaylight.log", "output_log_2026-12-29_18-34-42.txt", "Player.log", "log.txt", "LogOutput.log", "game-logs.txt", "outlog.txt")) assertTrue(n, logs.isLog(n))
+        for (n in listOf("dialog.txt", "catalogue.txt", "login.txt", "save.dat", "readme.txt", "logo.png")) assertFalse(n, logs.isLog(n))
+        val d = java.nio.file.Files.createTempDirectory("own").toFile()
+        fun put(path: String, text: ByteArray, ago: Long = 0) = File(d, path).apply { parentFile!!.mkdirs(); writeBytes(text); setLastModified(10_000_000L - ago) }
+        val local = "c/users/steamuser/AppData/Local"
+        put("$local/DeadByDaylight/Saved/Logs/DeadByDaylight.log", "LogOnline: STEAM: init failed\nUser Authenticated: Some One (usr_1)\n".toByteArray())
+        put("$local/DeadByDaylight/Saved/Logs/old.log", "old".toByteArray(), 5_000_000L)
+        put("$local/Steam/x.log", "not about the game".toByteArray())
+        put("c/users/steamuser/Documents/My Games/A/Launch.log", byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "mail me@example.com".toByteArray(Charsets.UTF_16LE))
+        put("c/users/steamuser/Documents/B/DeadByDaylight.log", "second".toByteArray())
+        put("c/users/steamuser/Documents/B/secret.log", byteArrayOf(1, 0, 2, 0, 3))
+        put("game/BepInEx/LogOutput.log", "mods".toByteArray()); put("game/content/deep/other.log", "x".toByteArray())
+        put("game/Dead/Saved/Logs/beside.log", "beside".toByteArray()); put("game/Engine/Binaries/ThirdParty/Steamworks/Steamv153/Win64/steam_api64.dll", ByteArray(5))
+        put("phone/private.log", "never".toByteArray())
+        java.nio.file.Files.createSymbolicLink(File(d, "c/users/steamuser/Documents/phone").toPath(), File(d, "phone").toPath())
+        val to = File(d, "to").apply { mkdirs() }; File(to, "game-gone.log").writeText("of the start before")
+        logs.bring(File(d, "c"), File(d, "game"), 9_000_000L, to)
+        assertEquals(setOf("game-DeadByDaylight.log", "game-DeadByDaylight-2.log", "game-Launch.log", "game-LogOutput.log", "game-beside.log", "game-files.txt"), to.list()!!.toSet())
+        val vr = "QR code login approved for Some Body\nchecks for Some Body (usr_9b7b025b-87ad-4142-a7d2-885d9d91a347)\nThree checks for the world"
+        com.directgames.core.Scrub.learnPlayers(vr)
+        assertEquals("QR code login approved for <redacted:account>|checks for <redacted:account> (<redacted:account>)|Three checks for the world", vr.lines().joinToString("|") { com.directgames.core.Scrub.line(it, true) })
+        to.listFiles()!!.forEach { com.directgames.core.Scrub.file(it) }
+        val all = to.listFiles()!!.joinToString("\n") { it.readText() }
+        assertTrue(all, "init failed" in all && "mail <redacted:email>" in all && "Some One" !in all && "never" !in all && "game/Engine/Binaries/ThirdParty/Steamworks/Steamv153/Win64/steam_api64.dll (5)" in all && "Documents/B/secret.log (5)" in all && "Steam/x.log" !in all && "/users/steamuser/AppData/Local/DeadByDaylight" in all)
+        d.walkBottomUp().filter { !java.nio.file.Files.isSymbolicLink(it.toPath()) || it.delete() }.forEach { it.delete() }
+    }
+
     @Test fun `a network with dead IPv6 is noticed and only its games lose it`() {
         val here = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
         val open = java.net.InetSocketAddress("127.0.0.1", here.localPort)
@@ -1315,6 +1367,81 @@ class CoreTest {
         assertEquals(listOf(own, own, own, touch, tv, tv), listOf(s.kind(1, "x", false), s.kind(null, "Retroid Pocket Duo Lite Plus", false), s.kind(null, "AYN Thor", true), s.kind(2, "Retroid Pocket 6", true), s.kind(2, "AYN Thor", false), s.kind(null, "x", false)))
     }
 
+    // ---- shaders kept from one start to the next
+
+    /** A list as Fossilize writes it: a start, then entries with their name, size and content. */
+    private fun foz(f: File, vararg entries: Pair<String, Int>, cut: Int = 0) = f.apply {
+        val b = java.io.ByteArrayOutputStream(); b.write(ByteArray(16) { 7 })
+        for ((name, size) in entries) { b.write(name.toByteArray()); b.write(ByteArray(16).also { it[0] = size.toByte(); it[1] = (size shr 8).toByte() }); b.write(ByteArray(size) { name.last().code.toByte() }) }
+        writeBytes(b.toByteArray().let { it.copyOf(it.size - cut) })
+    }
+    private fun shader(kind: Int, n: Int) = "00000000" + "%016x".format(kind) + "%016x".format(n)
+
+    @Test fun `lists of shaders become one without anything twice`() {
+        val d = temp.newFolder("lists"); val h = "400377a65cce95dd"; val other = "0123456789abcdef"
+        foz(File(d, "game.$h.1.foz"), shader(4, 1) to 300, shader(6, 1) to 5, shader(7, 1) to 0)
+        // The game was killed while the last one was being written.
+        foz(File(d, "game.$h.2.foz"), shader(6, 1) to 5, shader(6, 2) to 700, shader(6, 3) to 90, cut = 20)
+        foz(File(d, "game.$other.1.foz"), shader(9, 1) to 1)
+        Shaders.join(d)
+        assertEquals(listOf("game.$other.foz", "game.$h.foz"), d.list()!!.sorted())
+        assertEquals(3, Shaders.count(listOf(File(d, "game.$h.foz")))); assertEquals(1, Shaders.count(listOf(File(d, "game.$other.foz"))))
+        assertEquals(16L + 4 * 56 + 300 + 5 + 700, File(d, "game.$h.foz").length())
+        // A later start adds to it; what is empty adds nothing and goes.
+        foz(File(d, "game.$h.1.foz"), shader(7, 9) to 4, shader(6, 2) to 700); File(d, "game.$h.2.foz").writeBytes(ByteArray(0))
+        Shaders.join(d)
+        assertEquals(4, Shaders.count(listOf(File(d, "game.$h.foz")))); assertEquals(2, d.list()!!.size)
+        // What two drivers have in common counts once.
+        foz(File(d, "game.$other.1.foz"), shader(6, 1) to 5, shader(6, 2) to 700, shader(6, 77) to 1); Shaders.join(d)
+        val both = listOf(File(d, "game.$h.foz"), File(d, "game.$other.foz"))
+        assertEquals(6, Shaders.count(both)); assertEquals(listOf(3, 2, 1), Shaders.kinds(both))
+        // The parts together are all of it, and nothing twice.
+        val parts = Shaders.parts(listOf(21000, 238, 0), 35)
+        for (k in 0..2) { assertEquals(0, parts.first()[k].first); assertEquals(listOf(21000, 238, 0)[k], parts.last()[k].second); for ((a, b) in parts.zipWithNext()) assertEquals(a[k].second, b[k].first) }
+    }
+
+    @Test fun `shaders are built before a start only when many are missing`() {
+        assertTrue(Shaders.due(5, null)); assertFalse(Shaders.due(0, null)); assertFalse(Shaders.due(1000, 1000))
+        assertFalse(Shaders.due(1150, 1000)); assertTrue(Shaders.due(1300, 1000)); assertFalse(Shaders.due(20500, 19000)); assertTrue(Shaders.due(23000, 19000))
+    }
+
+    @Test fun `stores of drivers that are gone are taken away`() {
+        val c = temp.newFolder("caches")
+        fun driver(n: String) = Part(PartType.DRIVER, n, File("/c/$n"), true, false)
+        fun dir(n: String, age: Long) = File(c, n).apply { mkdirs(); File(this, "f").writeText(n); setLastModified(2_000_000_000_000 - age * 1000) }
+        dir("dx12-A", 30); dir("driver-A", 30); dir("dx12-B", 20); dir("driver-B", 20); dir("driver-C", 10); dir("dx12-phone", 90); dir("code-FEX-1", 5); dir("code-FEX-1-game-x", 5); dir("code-FEX-0", 5); dir("recorded", 1)
+        Shaders.tidy(c, driver("C"), setOf("FEX-1"), c)
+        assertEquals(setOf("dx12-B", "driver-B", "driver-C", "dx12-phone", "code-FEX-1", "code-FEX-1-game-x", "recorded"), c.list()!!.toSet())
+        // DirectX 12's notes go along to the new driver, never over some that are there.
+        Shaders.carry(c, driver("C")); assertEquals("dx12-B", File(c, "dx12-C/f").readText())
+        File(c, "dx12-C/f").writeText("own"); Shaders.carry(c, driver("C")); assertEquals("own", File(c, "dx12-C/f").readText())
+    }
+
+    @Test fun `finished shaders of earlier versions stay with their driver`() {
+        fun driver(n: String) = Part(PartType.DRIVER, n, File("/c/$n"), true, false)
+        val c = temp.newFolder("earlier"); File(c, "mesa_shader_cache").mkdirs(); File(c, "mesa_shader_cache/x").writeText("x"); File(c, "dx12-A").mkdirs()
+        val a = Shaders.environment(c, driver("A"))
+        assertTrue(File(c, "driver-A/mesa_shader_cache/x").isFile); assertNull(a["MESA_DISK_CACHE_DATABASE"]); assertEquals(File(c, "driver-A").path, a["MESA_SHADER_CACHE_DIR"])
+        assertEquals("true", Shaders.environment(c, driver("B"))["MESA_DISK_CACHE_DATABASE"])
+    }
+
+    @Test fun `drivers that make the same shaders share a store`() {
+        val c = temp.newFolder("shared")
+        fun driver(n: String, id: String?) = Part(PartType.DRIVER, n, temp.newFolder(n).apply { File(this, "meta.json").writeText(org.json.JSONObject().put("name", n).apply { id?.let { put("shaderId", it) } }.toString()) }, true, false)
+        val a = driver("D1", "ab".repeat(20)); val b = driver("D2", "ab".repeat(20)); val other = driver("D3", "cd".repeat(20)); val plain = driver("D4", null); val odd = driver("D5", "../x")
+        assertEquals(Shaders.store(c, a), Shaders.store(c, b)); assertEquals(Shaders.twelve(c, a), Shaders.twelve(c, b)); assertNotEquals(Shaders.store(c, a), Shaders.store(c, other))
+        assertEquals("driver-D4", Shaders.store(c, plain).name); assertEquals("driver-D5", Shaders.store(c, odd).name)
+        // The store of the one is not taken away while the other is in use.
+        for (d in listOf(a, other, plain)) Shaders.store(c, d).apply { mkdirs(); setLastModified(if (d == a) 1000 else 2_000_000_000_000) }
+        Shaders.tidy(c, b, emptySet(), c); assertTrue(Shaders.store(c, a).isDirectory); assertEquals(2, c.list()!!.size)
+    }
+
+    @Test fun `games are sorted by size also when some are not known`() {
+        val l = listOf("a" to "Beta", "b" to "Alpha", "c" to "Gamma", "d" to "alpha 2").map { (i, n) -> GameEntry(i, n, "/x/$i.exe") }
+        assertEquals(listOf("c", "a", "b", "d"), Space.largest(l, mapOf("a" to 5L, "c" to 5_000_000_000L)).map { it.id })
+        assertEquals(listOf("b", "d", "a", "c"), Space.largest(l, emptyMap()).map { it.id })
+    }
+
     // ---- languages
 
     private fun words(name: String) = org.json.JSONObject(File("src/main/text/words/$name.json").readText()).let { o -> o.keys().asSequence().associateWith { o.getString(it) } }
@@ -1420,7 +1547,7 @@ class CoreTest {
     /** What the pages show has to be in the list; a new text without translations is noticed here. */
     @Test fun `every text of the pages is in the list`() {
         val all = words("en").keys
-        val names = setOf("DirectGames", "Mac", "Windows", "Steam", "EA", "Ubisoft", "Xbox", "Android", "HDR", "HUD", "Mali", "FEXCore", "Box64", "SteamLite", "BattlEye", "Easy Anti-Cheat", "GTA Online", "Steam Input", "Goldberg", "ColdClient", "Name", "SGSR 1.0", "SGSR HQ", "Lossless.dll (Steam)", "Lossless.dll")
+        val names = setOf("DirectGames", "Mac", "Windows", "DirectX", "Steam", "EA", "Ubisoft", "Xbox", "Android", "HDR", "HUD", "Mali", "FEXCore", "Box64", "SteamLite", "BattlEye", "Easy Anti-Cheat", "GTA Online", "Steam Input", "Goldberg", "ColdClient", "Name", "SGSR 1.0", "SGSR HQ", "Lossless.dll (Steam)", "Lossless.dll")
         val call = Regex("(?:Line|Sheet|PillButton|Text|Pick|PickSome|Fold|Option|TextSheet|FilePicker|Heading)(?:<[^>]*>)?\\(\"((?:[^\"\\\\$]|\\\\.)*)\"")
         val missing = File("src/main/java/com/directgames/ui").listFiles()!!.filter { it.extension == "kt" }.flatMap { f -> call.findAll(f.readText()).map { it.groupValues[1] }.filter { t -> Regex("[A-Za-z]{3}").containsMatchIn(t) && t !in all && t !in names }.map { "${f.name}: $it" } }
         assertEquals(emptyList<String>(), missing)
@@ -1464,10 +1591,20 @@ class CoreTest {
         assertEquals(listOf("cores 16"), Fixes.of(game("Far Cry® 2: Fortune's Edition").copy(steam = 19900), t))
         assertEquals(emptyList<String>(), Fixes.of(game("Far Cry® 2: Fortune's Edition"), t)); assertEquals(emptyList<String>(), Fixes.of(game("DiRT Showdown").copy(steam = 201700), t))
         assertEquals(Sync.SERVER, Fixes.sync(Fixes.of(game("Call of Duty 2"), t)))
+        // Halo Infinite: without open files, by fsync where the phone allows it, else by Wine's server; other games as Wine finds it.
+        val halo = game("Halo Infinite", "1240440"); val many = Fixes.of(halo, t)
+        assertEquals(listOf(Sync.MANY, "tu_banners_dgc=true", "VKD3D_DEBUG=fixme", "size 1600x900", "card 1002:67df", "long start"), many); assertTrue(Fixes.long(many)); assertFalse(Fixes.long(emptyList())); assertEquals("Radeon RX 580", GraphicsCard.of(Fixes.card(many))?.title); assertEquals(Sync.SERVER, Fixes.sync(many))
+        assertEquals("1600x900", Fixes.size(many)); assertNull(Fixes.size(emptyList()))
+        assertEquals("fsync" to "1", Sync.linux(halo, many, true).let { it.first to it.second["WINEFSYNC"] })
+        assertEquals("Wine server" to "0", Sync.linux(halo, many, false).let { it.first to it.second["WINEFSYNC"] })
+        assertEquals("Wine server", Sync.linux(halo.copy(sync = "server"), many, true).first)
+        assertEquals(emptyMap<String, String>(), Sync.linux(game("Rocket League"), emptyList(), true).second)
+        assertTrue(Sync.futexes("Name:\tx\nSeccomp:\t0\nSeccomp_filters:\t0\n", "6.6.87-android15-8")); assertFalse(Sync.futexes("Seccomp:\t2\n", "6.6.87"))
+        assertFalse(Sync.futexes("Seccomp:\t0\n", "5.15.1")); assertFalse(Sync.futexes("", "6.6"))
         assertEquals(mapOf("PROTON_LIMIT_RESOLUTIONS" to "32"), Fixes.variables(Fixes.of(game("NieR Automata"), t)))
         // Every line of the list is understood.
         val kinds = t.numbers.values.flatten().toSet()
-        assertTrue(kinds.all { Fixes.variables(listOf(it)).isNotEmpty() || Fixes.cores(listOf(it)) != null || Fixes.sync(listOf(it)) != null })
+        assertTrue(kinds.all { Fixes.variables(listOf(it)).isNotEmpty() || Fixes.cores(listOf(it)) != null || Fixes.sync(listOf(it)) != null || Fixes.long(listOf(it)) || Fixes.size(listOf(it))?.matches(Regex("\\d+x\\d+")) == true || GraphicsCard.of(Fixes.card(listOf(it))) != null })
         assertTrue(t.numbers.size > 110)
     }
 
@@ -1844,18 +1981,28 @@ class CoreTest {
         val part = temp.newFolder(); dll(0x8664, 1).copyTo(File(part, "system32/d3d12.dll")); assertTrue(Components.forArm(part)); assertFalse(Components.forArm(temp.newFolder()))
     }
 
-    @Test fun `a file of the Linux Wine is replaced once`() {
-        val f = File.createTempFile("nsi", null).apply { writeText("old!") }
-        EasyAntiCheat.renew(f, "new!".toByteArray())
-        assertEquals("new!", f.readText())
-        assertTrue(!File(f.path + ".new").exists())
-        f.setLastModified(1000); EasyAntiCheat.renew(f, "new!".toByteArray())
-        assertEquals(1000L, f.lastModified()); f.delete()
-    }
-
     @Test fun `a Linux program is told where names are looked up`() {
         assertEquals("nameserver 192.168.1.1\nnameserver fe80::1%wlan0\nnameserver 1.1.1.1\noptions timeout:2 attempts:2\n", Net.resolver(listOf("192.168.1.1", "fe80::1%wlan0", "192.168.1.2"), false))
         assertEquals("nameserver 1.1.1.1\nnameserver 8.8.8.8\noptions timeout:2 attempts:2 no-aaaa\n", Net.resolver(emptyList(), true))
         assertEquals("nameserver 8.8.8.8\nnameserver 1.1.1.1\noptions timeout:2 attempts:2\n", Net.resolver(listOf("8.8.8.8", "8.8.8.8"), false))
+    }
+
+    @Test fun `what Steam's browser writes is not shared`() {
+        for (n in listOf("webhelper.txt", "webhelper_js.txt", "cef_log.txt")) assertTrue(n, com.directgames.core.Logs.browser(n))
+        for (n in listOf("connection_log.txt", "content_log.txt", "wn-launcher.log")) assertFalse(n, com.directgames.core.Logs.browser(n))
+    }
+
+    @Test fun `Windows' font folder has Wine's fonts`() {
+        val d = temp.newFolder()
+        val wine = com.directgames.core.Part(PartType.WINE, "W", File(d, "wine"), true, false)
+        val fonts = File(d, "wine/share/wine/fonts").apply { mkdirs() }
+        for (n in listOf("tahoma.ttf", "arial.ttf")) File(fonts, n).writeText("Wine's $n")
+        val here = File(d, "p/drive_c/windows/Fonts").apply { mkdirs() }
+        File(here, "arial.ttf").writeText("the game's")
+        java.nio.file.Files.createSymbolicLink(File(here, "tahoma.ttf").toPath(), File("/gone/tahoma.ttf").toPath())
+        repeat(2) { WindowsFolder.fonts(File(d, "p"), wine) }
+        assertEquals("Wine's tahoma.ttf", File(here, "tahoma.ttf").readText())
+        assertEquals("the game's", File(here, "arial.ttf").readText())
+        WindowsFolder.fonts(File(d, "q"), wine); assertEquals(2, File(d, "q/drive_c/windows/Fonts").list()!!.size)
     }
 }

@@ -1,7 +1,10 @@
 package com.directgames.play
 
 import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
 import android.view.Display
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -45,7 +48,7 @@ abstract class PlayScreen : ComponentActivity(), Beside {
             addView(cover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         typist.isFocusable = false
-        second = SecondScreen(this, home, stage, { AppTheme { SecondPanel(this); Sheets(second.floor) } }, under, side, ::moved)
+        second = SecondScreen(this, home, stage, { AppTheme { SecondPanel(this); Sheets(second.floor) } }, under, side, { secondOwn ?: Settings.second }, ::moved)
         cover.setContent(overlay)
         setContentView(home)
     }
@@ -55,7 +58,25 @@ abstract class PlayScreen : ComponentActivity(), Beside {
         hud?.again(second.swapped)
         dress()
         writes?.let { if (it.typing) it.typing = false }
+        // Where nobody can touch the game, and with nothing else to play with, the controller comes by itself.
+        if (second.far && noPad && !twin) page = SecondPage.PAD
     }
+
+    // ---- what is played with on the other screen
+
+    override fun useSecond(v: String?) { secondOwn = v; second.refresh() }
+    /** The screen's controller plays together with a real one. */
+    override val padHere get() = true
+    override fun write(text: String) { for (c in text) Inputs.text(c.code) }
+    override val noPad get() = InputDevice.getDeviceIds().none { Pads.isPad(InputDevice.getDevice(it)) }
+    private val presser by lazy { Presser(::pad, ::typeHere) }
+    override fun hold(acts: Set<Int>) = presser.set(acts)
+    /** The phone's own keyboard is wanted. */
+    override fun typeHere() {}
+    private val later = Handler(Looper.getMainLooper())
+    override val pointer: Touch? by lazy { if (deck == null) null else Touch(::point, { ms, then -> later.postDelayed(then, ms) }) }
+    /** Moves the pointer from over there. */
+    protected open fun point(flags: Int, x: Float, y: Float, wheel: Int) = Inputs.pointer(flags, x, y, wheel)
 
     override fun onStart() { super.onStart(); if (laid) second.start() }
     override fun onStop() { super.onStop(); if (laid) second.stop() }

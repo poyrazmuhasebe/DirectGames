@@ -148,3 +148,21 @@
 286810 Hard Truck Apocalypse: Rise of Clans / Ex Machina: Meridian 113
 = cores P
 1038250 DIRT 5
+# Found by us: more than 32768 things to wait for at once when it is online.
+= sync many
+1240440 Halo Infinite
+# Its jobs for the graphics chip bring their own settings along (ExecuteIndirect with state). A driver that can do that does it with this.
+= tu_banners_dgc=true
+1240440 Halo Infinite
+# DirectX 12 says what it lacks one step after "info".
+= VKD3D_DEBUG=fixme
+1240440 Halo Infinite
+# Its window is at least 1280x768 and a title high; on a smaller screen its lower edge is cut off.
+= size 1600x900
+1240440 Halo Infinite
+# It says at its first start that a chip it does not know is not supported (AMD Radeon RX 580, near what its makers ask for).
+= card 1002:67df
+1240440 Halo Infinite
+# It builds its shaders behind a black picture, for 3 to 5 minutes the first time.
+= long start
+1240440 Halo Infinite
